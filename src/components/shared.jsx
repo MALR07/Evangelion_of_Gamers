@@ -39,6 +39,6 @@ export function GameCover({ game, large = false }) {
 export function AchievementsPanel({ data }) {
   if (!data || data.loading) return <div className="achievements-panel">Cargando logros…</div>;
   if (data.error) return <div className="achievements-panel">{data.error}</div>;
-  if (!data.results.length) return <div className="achievements-panel">RAWG no tiene logros registrados para este juego.</div>;
+  if (!data.results.length) return <div className="achievements-panel">No hay logros disponibles para este juego.</div>;
   return <div className="achievements-panel"><span className="achievements-title">LOGROS DE LA COMUNIDAD · {data.results.length}</span>{data.results.map((achievement) => <div className="achievement-row" key={achievement.id}><span className="achievement-icon">✧</span><div><strong>{achievement.name}</strong><p>{achievement.description || 'Logro de la comunidad'}</p></div><span className="achievement-percent">{achievement.percent}%</span></div>)}</div>;
 }

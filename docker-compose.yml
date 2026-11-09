@@ -29,6 +29,8 @@ services:
       DATABASE_URL: postgres://gameshelf:gameshelf_local@database:5432/gameshelf
       JWT_SECRET: local_only_change_before_deploying
       RAWG_API_KEY: ${RAWG_API_KEY:-}
+      IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
+      IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
       NODE_ENV: development
       NODE_OPTIONS: --dns-result-order=ipv4first
     volumes:

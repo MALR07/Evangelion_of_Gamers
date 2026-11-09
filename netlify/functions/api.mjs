@@ -9,6 +9,7 @@ let usernameSchemaReady;
 let newsCache = { expiresAt: 0, entries: [] };
 let spotlightCache = { expiresAt: 0, games: [] };
 let googleJwksCache = { expiresAt: 0, keys: [] };
+let igdbTokenCache = { expiresAt: 0, token: '' };
 
 const NEWS_FEEDS = [
   { name: 'Vandal', url: 'https://vandal.elespanol.com/xml.cgi', host: 'vandal.elespanol.com' },
@@ -194,17 +195,34 @@ async function randomGameSpotlight() {
       ? (result.value.results ?? []).filter((game) => game.background_image).slice(0, 2)
       : []);
     const uniqueGames = [...new Map(featuredGames.map((game) => [String(game.id), game])).values()];
-    const data = uniqueGames.length ? { results: uniqueGames } : await rawg('games', { ordering: '-added', page_size: '40' });
-    spotlightCache = {
-      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
-      games: (data.results ?? []).filter((game) => game.background_image).map((game) => ({
+    let games;
+    try {
+      const data = uniqueGames.length ? { results: uniqueGames } : await rawg('games', { ordering: '-added', page_size: '40' });
+      games = (data.results ?? []).filter((game) => game.background_image).map((game) => ({
         id: String(game.id),
         name: game.name,
         slug: game.slug,
         backgroundImage: game.background_image,
         released: game.released,
         rating: game.rating
-      }))
+      }));
+    } catch (error) {
+      if (!process.env.IGDB_CLIENT_ID || !process.env.IGDB_CLIENT_SECRET) throw error;
+      const results = await igdbRequest('fields name,slug,cover.url,first_release_date,rating; where cover != null & rating != null; sort rating desc; limit 40;');
+      games = normalizeIgdbGames(results).filter((game) => game.background_image).map((game) => ({
+        id: game.id,
+        name: game.name,
+        slug: game.slug,
+        url: game.url,
+        source: 'IGDB',
+        backgroundImage: game.background_image,
+        released: game.released,
+        rating: game.rating
+      }));
+    }
+    spotlightCache = {
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      games
     };
   }
   const games = spotlightCache.games;
@@ -232,9 +250,113 @@ async function rawg(path, params = {}) {
   const url = new URL(`https://api.rawg.io/api/${path}`);
   url.searchParams.set('key', process.env.RAWG_API_KEY);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  const result = await fetch(url);
+  const result = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!result.ok) throw new Error(`RAWG respondió con estado ${result.status}.`);
   return result.json();
+}
+
+async function igdbAccessToken() {
+  const clientId = process.env.IGDB_CLIENT_ID;
+  const clientSecret = process.env.IGDB_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    throw new Error('Falta configurar IGDB_CLIENT_ID e IGDB_CLIENT_SECRET para activar la búsqueda alternativa.');
+  }
+  if (igdbTokenCache.expiresAt > Date.now() + 60000) return igdbTokenCache.token;
+
+  const credentials = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    grant_type: 'client_credentials'
+  });
+  const result = await fetch('https://id.twitch.tv/oauth2/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: credentials,
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!result.ok) throw new Error(`Twitch OAuth respondió con estado ${result.status}.`);
+  const data = await result.json();
+  if (!data.access_token || !Number.isFinite(Number(data.expires_in))) {
+    throw new Error('Twitch OAuth devolvió una respuesta de autenticación no válida.');
+  }
+  igdbTokenCache = {
+    token: data.access_token,
+    expiresAt: Date.now() + Number(data.expires_in) * 1000
+  };
+  return igdbTokenCache.token;
+}
+
+async function igdbRequest(query) {
+  const clientId = process.env.IGDB_CLIENT_ID;
+  const accessToken = await igdbAccessToken();
+  const result = await fetch('https://api.igdb.com/v4/games', {
+    method: 'POST',
+    headers: {
+      'Client-ID': clientId,
+      Authorization: `Bearer ${accessToken}`,
+      'content-type': 'text/plain'
+    },
+    body: query,
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!result.ok) throw new Error(`IGDB respondió con estado ${result.status}.`);
+  return result.json();
+}
+
+function normalizeIgdbGames(games) {
+  return games.filter((game) => game.name).map((game) => {
+    const coverUrl = game.cover?.url;
+    const backgroundImage = coverUrl
+      ? coverUrl.replace(/^\/\//, 'https://').replace('/t_thumb/', '/t_cover_big/')
+      : null;
+    const releaseDate = Number(game.first_release_date);
+    return {
+      id: `igdb:${game.id}`,
+      name: game.name,
+      slug: game.slug,
+      url: game.url ?? (game.slug ? `https://www.igdb.com/games/${encodeURIComponent(game.slug)}` : null),
+      background_image: backgroundImage,
+      released: Number.isFinite(releaseDate) && releaseDate > 0
+        ? new Date(releaseDate * 1000).toISOString().slice(0, 10)
+        : null,
+      rating: game.rating == null ? null : Number(game.rating) / 20,
+      genres: game.genres?.map((genre) => genre.name) ?? []
+    };
+  });
+}
+
+async function searchIgdbGames(search) {
+  const escapedSearch = search.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ');
+  const games = await igdbRequest(
+    `fields name,slug,url,cover.url,first_release_date,rating,genres.name; search "${escapedSearch}"; limit 8;`
+  );
+  return normalizeIgdbGames(games);
+}
+
+async function searchGames(search) {
+  let rawgError;
+  try {
+    const data = await rawg('games', { search, page_size: '8' });
+    const results = (data.results ?? []).map((game) => ({
+      id: String(game.id),
+      name: game.name,
+      background_image: game.background_image,
+      released: game.released,
+      rating: game.rating,
+      genres: game.genres?.map((genre) => genre.name) ?? []
+    }));
+    if (results.length) return results;
+    if (!process.env.IGDB_CLIENT_ID && !process.env.IGDB_CLIENT_SECRET) return results;
+  } catch (error) {
+    rawgError = error;
+  }
+
+  try {
+    return await searchIgdbGames(search);
+  } catch (igdbError) {
+    if (igdbError.message.startsWith('Falta configurar')) throw igdbError;
+    throw new Error(`No se pudo buscar en RAWG ni en IGDB. RAWG: ${rawgError?.message ?? 'sin resultados'}. IGDB: ${igdbError.message}`);
+  }
 }
 
 async function ensureListsTable() {
@@ -443,20 +565,14 @@ async function handleApiEvent(event) {
     if (method === 'GET' && path === '/search') {
       const query = new URL(event.rawUrl).searchParams.get('q')?.trim();
       if (!query) return response(200, { results: [] });
-      const data = await rawg('games', { search: query, page_size: '8' });
-      return response(200, { results: data.results.map((game) => ({
-        id: String(game.id),
-        name: game.name,
-        background_image: game.background_image,
-        released: game.released,
-        rating: game.rating,
-        genres: game.genres?.map((genre) => genre.name) ?? []
-      })) });
+      return response(200, { results: await searchGames(query) });
     }
 
     const achievementsMatch = path.match(/^\/games\/([^/]+)\/achievements$/);
     if (method === 'GET' && achievementsMatch) {
-      const data = await rawg(`games/${encodeURIComponent(achievementsMatch[1])}/achievements`, { page_size: '10' });
+      const gameId = decodeURIComponent(achievementsMatch[1]);
+      if (gameId.startsWith('igdb:')) return response(200, { results: [] });
+      const data = await rawg(`games/${encodeURIComponent(gameId)}/achievements`, { page_size: '10' });
       return response(200, { results: data.results ?? [] });
     }
 
@@ -556,12 +672,13 @@ async function handleApiEvent(event) {
 
     const gameMatch = path.match(/^\/games\/([^/]+)$/);
     if (gameMatch && method === 'PATCH') {
+      const gameId = decodeURIComponent(gameMatch[1]);
       const allowed = ['rating', 'status', 'platinum', 'replayed', 'recommended', 'notes'];
       const updates = Object.entries(body).filter(([key]) => allowed.includes(key));
       if (!updates.length) return response(400, { error: 'No hay cambios válidos.' });
       const values = updates.map(([, value]) => value);
       const assignments = updates.map(([key], index) => `${key} = $${index + 1}`).join(', ');
-      values.push(user.sub, gameMatch[1]);
+      values.push(user.sub, gameId);
       const result = await database().query(
         `UPDATE game_entries SET ${assignments} WHERE user_id = $${values.length - 1} AND rawg_id = $${values.length} RETURNING id`,
         values
@@ -570,7 +687,8 @@ async function handleApiEvent(event) {
     }
 
     if (gameMatch && method === 'DELETE') {
-      const result = await database().query('DELETE FROM game_entries WHERE user_id = $1 AND rawg_id = $2', [user.sub, gameMatch[1]]);
+      const gameId = decodeURIComponent(gameMatch[1]);
+      const result = await database().query('DELETE FROM game_entries WHERE user_id = $1 AND rawg_id = $2', [user.sub, gameId]);
       return result.rowCount ? response(200, { ok: true }) : response(404, { error: 'No se encontró el juego.' });
     }
 
@@ -579,7 +697,7 @@ async function handleApiEvent(event) {
     console.error(error);
     if (error.code === '23505') return response(409, { error: error.constraint === 'users_username_lower_idx' ? 'Ese nombre de usuario ya está en uso.' : 'Ya existe una cuenta con ese correo.' });
     if (error.message.startsWith('Falta configurar')) return response(503, { error: error.message });
-    if (error.message.startsWith('RAWG respondió')) return response(502, { error: error.message });
+    if (/^(RAWG respondió|IGDB respondió|Twitch OAuth respondió|No se pudo buscar en RAWG ni en IGDB)/.test(error.message)) return response(502, { error: error.message });
     return response(500, { error: 'Ha ocurrido un error interno.' });
   }
 }

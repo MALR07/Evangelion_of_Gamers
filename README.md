@@ -34,7 +34,7 @@ Además, ofrece un espacio social para crear y compartir listas personalizadas p
 * **Perfil Público vs. Privado:** Personalización de nombre público y avatar mediante URL HTTPS. El correo electrónico del usuario jamás se expone públicamente ni en listas compartidas.
 
 ### 📚 Gestión de Biblioteca
-* **Integración RAWG API:** Búsqueda directa para importar títulos con su portada, título y fecha oficial.
+* **Catálogo de videojuegos:** Búsqueda en RAWG con respaldo automático de IGDB si RAWG falla o no encuentra resultados. Incluye portadas, fecha de lanzamiento, valoración y géneros.
 * **Ficha Personalizable:** Edición de estado de juego, notas personales, puntuación numérica, estado de platino, contador de rejugado y recomendación.
 * **Logros:** Consulta directa de los logros de la comunidad cuando RAWG dispone de ellos.
 * **Aislamiento de Datos:** Cada usuario gestiona única y exclusivamente su propia biblioteca.
@@ -52,7 +52,7 @@ Además, ofrece un espacio social para crear y compartir listas personalizadas p
 * **Modo Claro / Oscuro:** Preferencia persistente guardada en el navegador.
 * **Barra Lateral Colapsable:** Interfaz limpia adaptada a tu espacio de pantalla.
 * **Carrusel Inmersivo:** Rotación cada 45 segundos de *artworks* de sagas icónicas (*Destiny 1, Persona 5, Silent Hill, God of War, Spider-Man, Alan Wake 2, TLOU, BO3 Zombies, Death Stranding 2, Wolverine, NieR, Helldivers 2, Bloodborne y Cyberpunk*).
-* **Imágenes Fallback:** Respaldo gráfico local asegurado si la API de RAWG presenta interrupciones.
+* **Imágenes Fallback:** Respaldo gráfico local asegurado si las APIs de videojuegos presentan interrupciones.
 
 ### 🛡️ Panel de Administración
 * Gestión avanzada de usuarios, contraseñas y roles visible únicamente para cuentas con permisos de administrador.
@@ -66,7 +66,7 @@ Además, ofrece un espacio social para crear y compartir listas personalizadas p
 * **Backend:** [Netlify Functions](https://www.netlify.com/products/functions/) (Node.js Serverless)
 * **Base de Datos:** [PostgreSQL](https://www.postgresql.org/)
 * **Contenedores:** [Docker](https://www.docker.com/) & Docker Compose
-* **API Externa:** [RAWG Video Games Database API](https://rawg.io/apidocs)
+* **APIs Externas:** [RAWG](https://rawg.io/apidocs) y [IGDB](https://api-docs.igdb.com/) como respaldo
 
 ---
 
@@ -75,7 +75,7 @@ Además, ofrece un espacio social para crear y compartir listas personalizadas p
 ### 1. Requisitos Previos
 * Node.js (v18+)
 * Docker y Docker Compose
-* Una API Key gratuita de [RAWG](https://rawg.io/apidocs)
+* Una API Key de [RAWG](https://rawg.io/apidocs) y credenciales de [IGDB](https://api-docs.igdb.com/) para activar el respaldo. RAWG puede omitirse si se desea usar IGDB directamente.
 
 ### 2. Pasos
 ```bash
@@ -83,11 +83,15 @@ Además, ofrece un espacio social para crear y compartir listas personalizadas p
 git clone https://github.com/MALR07/Evangelion_of_Gamers.git
 cd Evangelion_of_Gamers
 
-# 2. Configurar variables de entorno (.env)
-# Crea un archivo .env con las siguientes llaves:
+# 2. Configurar variables de entorno
+# En la raíz del proyecto (junto a package.json), crea .env si todavía no existe.
+# Añade las siguientes variables y sustituye los valores de ejemplo por los tuyos:
 # DATABASE_URL=postgresql://usuario:password@localhost:5432/evangelion_db
 # RAWG_API_KEY=tu_rawg_api_key
+# IGDB_CLIENT_ID=tu_twitch_client_id
+# IGDB_CLIENT_SECRET=tu_twitch_client_secret
 # JWT_SECRET=tu_secreto_jwt
+# No subas .env a GitHub ni compartas IGDB_CLIENT_SECRET.
 
 # 3. Levantar la base de datos con Docker
 docker-compose up -d
@@ -96,6 +100,8 @@ docker-compose up -d
 npm install
 npm run dev
 ```
+
+Para el despliegue en Netlify, ve a **Site configuration → Environment variables** y añade `IGDB_CLIENT_ID` e `IGDB_CLIENT_SECRET`; guarda los cambios y vuelve a desplegar el sitio. Obtén ambas credenciales registrando una aplicación en Twitch Developer Portal con una cuenta que tenga la verificación en dos pasos activada. El Client Secret debe permanecer privado y nunca incluirse en el frontend. Los identificadores de los juegos ya guardados no se migran ni se alteran.
 
 ---
 
