@@ -44,6 +44,10 @@ Además, ofrece un espacio social para crear y compartir listas personalizadas p
 * Visibilidad flexible: mantén tus listas **privadas** o colócalas en modo **público**.
 * Las listas públicas permiten a otros usuarios **importar juegos** a su propia biblioteca con un clic.
 
+### 🎲 Bingo The Game Awards
+* Tablero único y compartido para toda la comunidad, con texto e imágenes editables por usuarios con sesión iniciada.
+* Las marcas de cada partida se guardan por separado en el dispositivo de cada jugador.
+
 ### 📰 Noticias & Cobertura en Vivo
 * **Feeds RSS Automatizados:** Carrusel de noticias recientes y análisis obtenidos desde *Vandal* y *Hobby Consolas*.
 * **The Game Awards:** Sección dedicada a los premios con titulares actualizados automáticamente y acceso directo a la votación/nominados oficiales.

@@ -47,3 +47,10 @@ CREATE TABLE IF NOT EXISTS user_lists (
 
 ALTER TABLE user_lists ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS user_lists_user_updated_idx ON user_lists (user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS bingo_boards (
+  id SMALLINT PRIMARY KEY CHECK (id = 1),
+  tiles JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by BIGINT REFERENCES users(id) ON DELETE SET NULL
+);

@@ -375,6 +375,50 @@ async function ensureListsTable() {
   await database().query('ALTER TABLE user_lists ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE');
 }
 
+async function ensureBingoTable() {
+  await database().query(`
+    CREATE TABLE IF NOT EXISTS bingo_boards (
+      id SMALLINT PRIMARY KEY CHECK (id = 1),
+      tiles JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_by BIGINT REFERENCES users(id) ON DELETE SET NULL
+    )
+  `);
+  await database().query(
+    `INSERT INTO bingo_boards (id, tiles)
+     VALUES (1, (SELECT jsonb_agg(jsonb_build_object('text', '', 'image', '') ORDER BY slot) FROM generate_series(0, 24) AS slot))
+     ON CONFLICT (id) DO NOTHING`
+  );
+}
+
+function validateBingoTiles(input) {
+  if (!Array.isArray(input) || input.length !== 25) return { error: 'El tablero debe tener exactamente 25 casillas.' };
+  let totalImageBytes = 0;
+  const tiles = [];
+  for (const tile of input) {
+    const text = String(tile?.text ?? '').trim();
+    const image = String(tile?.image ?? '').trim();
+    if (text.length > 160) return { error: 'Cada casilla admite hasta 160 caracteres.' };
+    if (image.length > 420000) return { error: 'Una de las imágenes supera el tamaño permitido.' };
+    if (image) {
+      if (/^data:image\/(?:webp|png|jpeg);base64,[a-z0-9+/]+=*$/i.test(image)) {
+        totalImageBytes += Math.floor((image.length - image.indexOf(',') - 1) * 3 / 4);
+      } else {
+        if (image.length > 2048) return { error: 'Las direcciones de imagen no pueden superar 2048 caracteres.' };
+        try {
+          const url = new URL(image);
+          if (url.protocol !== 'https:') return { error: 'Las imágenes enlazadas deben usar HTTPS.' };
+        } catch {
+          return { error: 'Una de las imágenes no tiene una dirección válida.' };
+        }
+      }
+    }
+    tiles.push({ text, image });
+  }
+  if (totalImageBytes > 3800000) return { error: 'El peso total de las imágenes del tablero no puede superar 3,8 MB.' };
+  return { value: tiles };
+}
+
 function validateList(body) {
   const title = String(body.title ?? '').trim();
   const year = body.year === null || body.year === '' ? null : Number(body.year);
@@ -422,6 +466,12 @@ async function handleApiEvent(event) {
 
     if (method === 'GET' && path === '/spotlight') {
       return response(200, { game: await randomGameSpotlight() });
+    }
+
+    if (method === 'GET' && path === '/bingo') {
+      await ensureBingoTable();
+      const result = await database().query('SELECT tiles, updated_at::text AS "updatedAt" FROM bingo_boards WHERE id = 1');
+      return response(200, result.rows[0]);
     }
 
     await ensureUsernameSchema();
@@ -519,6 +569,23 @@ async function handleApiEvent(event) {
 
     const user = getUser(event);
     if (!user) return response(401, { error: 'Inicia sesión para continuar.' });
+
+    if (method === 'PUT' && path === '/bingo') {
+      const validated = validateBingoTiles(body.tiles);
+      if (validated.error) return response(400, { error: validated.error });
+      if (typeof body.expectedUpdatedAt !== 'string' || !Number.isFinite(Date.parse(body.expectedUpdatedAt))) {
+        return response(400, { error: 'La versión del tablero no es válida; vuelve a cargar la página.' });
+      }
+      await ensureBingoTable();
+      const updated = await database().query(
+        `UPDATE bingo_boards SET tiles = $1::jsonb, updated_at = NOW(), updated_by = $2
+         WHERE id = 1 AND updated_at = $3::timestamptz
+         RETURNING tiles, updated_at::text AS "updatedAt"`,
+        [JSON.stringify(validated.value), user.sub, body.expectedUpdatedAt]
+      );
+      if (updated.rowCount) return response(200, updated.rows[0]);
+      return response(409, { error: 'El tablero ha cambiado desde que lo abriste. Se ha cargado la versión más reciente; vuelve a aplicar tus cambios.' });
+    }
 
     if (method === 'GET' && path === '/auth/me') {
       const result = await database().query('SELECT username, role, profile_image_url AS "profileImage" FROM users WHERE id = $1', [user.sub]);

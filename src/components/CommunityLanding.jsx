@@ -18,6 +18,7 @@ export default function CommunityLanding({
   onLogin,
   onRegister,
   onBack,
+  onBingo,
   latestNews = [],
   newsLoading = false,
   spotlight
@@ -92,7 +93,7 @@ export default function CommunityLanding({
 
   return (
     <main className={authenticated ? 'community-page community-page-embedded' : 'community-page'}>
-      <header className="community-nav"><BrandLogo href="#top" /><div className="community-nav-actions"><ThemeToggle darkMode={darkMode} onToggle={onToggleTheme} />{authenticated ? <button className="button button-dark" onClick={onBack}>Mi biblioteca <span aria-hidden="true">↗</span></button> : <><button className="text-action" onClick={onLogin}>Iniciar sesión</button><button className="button button-dark" onClick={onRegister}>Crear cuenta <span aria-hidden="true">↗</span></button></>}</div></header>
+      <header className="community-nav"><BrandLogo href="#top" /><div className="community-nav-actions">{onBingo && <button className="text-action" onClick={onBingo}>Bingo GOTY</button>}<ThemeToggle darkMode={darkMode} onToggle={onToggleTheme} />{authenticated ? <button className="button button-dark" onClick={onBack}>Mi biblioteca <span aria-hidden="true">↗</span></button> : <><button className="text-action" onClick={onLogin}>Iniciar sesión</button><button className="button button-dark" onClick={onRegister}>Crear cuenta <span aria-hidden="true">↗</span></button></>}</div></header>
 
       {activeNews ? (
         <section className="news-carousel" aria-label="Noticias de videojuegos">

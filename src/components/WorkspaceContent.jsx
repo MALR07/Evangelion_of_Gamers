@@ -2,6 +2,7 @@ import { FILTERS } from '../config/constants.js';
 import { formatListDate } from '../utils/format.js';
 import CommunityLanding from './CommunityLanding.jsx';
 import { AchievementsPanel, GameCover, GameSignals } from './shared.jsx';
+import BingoView from './BingoView.jsx';
 
 export default function WorkspaceContent({ data }) {
   const {
@@ -22,7 +23,7 @@ export default function WorkspaceContent({ data }) {
 
   return (
     <>
-        {view === 'community' ? <CommunityLanding lists={communityLists} loading={communityLoading} error={communityError} authenticated latestNews={news} newsLoading={newsLoading} spotlight={spotlight} libraryGames={new Map(games.map((game) => [game.rawgId, game]))} darkMode={darkMode} onToggleTheme={() => setDarkMode((current) => !current)} libraryIds={new Set(games.map((game) => game.rawgId))} addingGameId={communityAddingId} actionMessage={message} onClearMessage={() => setMessage('')} onAddGame={addCommunityGame} onBack={() => setView('games')} /> : view === 'admin' ? (
+        {view === 'bingo' ? <BingoView session={session} spotlight={spotlight} /> : view === 'community' ? <CommunityLanding lists={communityLists} loading={communityLoading} error={communityError} authenticated latestNews={news} newsLoading={newsLoading} spotlight={spotlight} libraryGames={new Map(games.map((game) => [game.rawgId, game]))} darkMode={darkMode} onToggleTheme={() => setDarkMode((current) => !current)} libraryIds={new Set(games.map((game) => game.rawgId))} addingGameId={communityAddingId} actionMessage={message} onClearMessage={() => setMessage('')} onAddGame={addCommunityGame} onBack={() => setView('games')} /> : view === 'admin' ? (
           <>
             <section className="page-heading admin-page-heading"><div><p className="eyebrow">CONTROL DEL SITIO</p><h1>Administración<span className="heading-period">.</span></h1><p className="page-intro">Gestiona cuentas, permisos y acceso.</p></div><span className="admin-user-count">{adminUsers.length} CUENTAS</span></section>
             <section className="admin-section">

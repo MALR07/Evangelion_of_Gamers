@@ -5,6 +5,7 @@ import { BrandLogo, ThemeToggle } from './components/shared.jsx';
 import CommunityLanding from './components/CommunityLanding.jsx';
 import AuthScreen from './components/AuthScreen.jsx';
 import WorkspaceContent from './components/WorkspaceContent.jsx';
+import BingoView from './components/BingoView.jsx';
 
 function App() {
   const [session, setSession] = useState(() => {
@@ -31,7 +32,7 @@ function App() {
   const [message, setMessage] = useState('');
   const [achievements, setAchievements] = useState({});
   const [openAchievements, setOpenAchievements] = useState('');
-  const [view, setView] = useState('games');
+  const [view, setView] = useState(() => new URLSearchParams(window.location.search).get('view') === 'bingo' ? 'bingo' : 'games');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('savepoint-sidebar-collapsed') === 'true');
   const [lists, setLists] = useState([]);
   const [selectedListId, setSelectedListId] = useState('');
@@ -568,8 +569,16 @@ function App() {
     updateGame, addGameToList, openAchievements, toggleAchievements, removeGame, achievements
   };
   if (!session?.token) {
+    if (view === 'bingo' && authMode === 'landing') {
+      return (
+        <main className="community-page bingo-public-page">
+          <header className="community-nav"><BrandLogo href="/" /><div className="community-nav-actions"><ThemeToggle darkMode={darkMode} onToggle={() => setDarkMode((current) => !current)} /><button className="text-action" onClick={() => setAuthMode('login')}>Iniciar sesión</button><button className="button button-dark" onClick={() => setAuthMode('register')}>Crear cuenta <span aria-hidden="true">↗</span></button></div></header>
+          <BingoView session={null} spotlight={spotlight} onLogin={() => setAuthMode('login')} onBack={() => setView('games')} />
+        </main>
+      );
+    }
     if (authMode === 'landing') {
-      return <CommunityLanding lists={communityLists} loading={communityLoading} error={communityError} latestNews={news} newsLoading={newsLoading} spotlight={spotlight} libraryGames={new Map(games.map((game) => [game.rawgId, game]))} darkMode={darkMode} onToggleTheme={() => setDarkMode((current) => !current)} onLogin={() => setAuthMode('login')} onRegister={() => setAuthMode('register')} />;
+      return <CommunityLanding lists={communityLists} loading={communityLoading} error={communityError} latestNews={news} newsLoading={newsLoading} spotlight={spotlight} libraryGames={new Map(games.map((game) => [game.rawgId, game]))} darkMode={darkMode} onToggleTheme={() => setDarkMode((current) => !current)} onLogin={() => setAuthMode('login')} onRegister={() => setAuthMode('register')} onBingo={() => setView('bingo')} />;
     }
     return <AuthScreen
       authMode={authMode}
@@ -612,6 +621,7 @@ function App() {
         <div className="side-label">BIBLIOTECA</div>
         <button className={view === 'games' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('games')}><span>▦</span> Mis juegos <span className="side-count">{counts.all}</span></button>
         <button className={view === 'lists' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('lists')}><span>☷</span> Mis listas <span className="side-count">{lists.length}</span></button>
+        <button className={view === 'bingo' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('bingo')}><span>▦</span> Bingo GOTY</button>
         <button className={view === 'community' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('community')}><span>◎</span> Comunidad <span className="side-count">{communityLists.length}</span></button>
         <button className={view === 'profile' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('profile')}><span>◉</span> Mi perfil</button>
         {session.user?.role === 'admin' && <button className={view === 'admin' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('admin')}><span>⚙</span> Administración</button>}
@@ -619,7 +629,7 @@ function App() {
       </aside>
 
       <main className="main-content" id="top">
-        {view !== 'community' && <header className="topbar"><span>MI ESPACIO <span className="crumb">/</span> {view === 'games' ? 'VIDEOJUEGOS' : view === 'lists' ? 'LISTAS' : view === 'admin' ? 'ADMINISTRACIÓN' : 'PERFIL'}</span><div className="topbar-actions"><span className="online-dot">TU COLECCIÓN, SIEMPRE A MANO</span><ThemeToggle darkMode={darkMode} onToggle={() => setDarkMode((current) => !current)} /></div></header>}
+        {view !== 'community' && <header className="topbar"><span>MI ESPACIO <span className="crumb">/</span> {view === 'games' ? 'VIDEOJUEGOS' : view === 'lists' ? 'LISTAS' : view === 'bingo' ? 'BINGO GOTY' : view === 'admin' ? 'ADMINISTRACIÓN' : 'PERFIL'}</span><div className="topbar-actions"><span className="online-dot">TU COLECCIÓN, SIEMPRE A MANO</span><ThemeToggle darkMode={darkMode} onToggle={() => setDarkMode((current) => !current)} /></div></header>}
 <WorkspaceContent data={workspaceData} />
       </main>
     </div>
