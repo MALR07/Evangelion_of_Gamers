@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FEATURED_ARTWORKS, GOOGLE_CLIENT_ID, MOVIE_STARTER_SECTIONS, SESSION_KEY, STARTER_SECTIONS, THEME_KEY } from './config/constants.js';
 import { request } from './services/api.js';
+import { moveSectionItem } from './utils/listOrder.js';
 import { BrandLogo, ThemeToggle } from './components/shared.jsx';
 import CommunityLanding from './components/CommunityLanding.jsx';
 import AuthScreen from './components/AuthScreen.jsx';
@@ -54,6 +55,7 @@ function App() {
   const [listDraft, setListDraft] = useState(null);
   const [listsLoading, setListsLoading] = useState(false);
   const [listSaving, setListSaving] = useState(false);
+  const listOrderRequest = useRef(0);
   const [listEditing, setListEditing] = useState(false);
   const [adminUsers, setAdminUsers] = useState([]);
   const [adminLoading, setAdminLoading] = useState(false);
@@ -588,6 +590,36 @@ function App() {
     updateSection(sectionIndex, { items });
   }
 
+  function moveDraftEntry(from, to) {
+    if (!listDraft) return;
+    const result = moveSectionItem(listDraft.sections, from, to);
+    if (result?.duplicate) setMessage(`«${result.item.title}» ya está en «${result.section.name}».`);
+    if (result?.sections) updateListDraft({ sections: result.sections });
+  }
+
+  // Arrastrar en la vista de la lista: se guarda al soltar (optimista, se revierte si falla).
+  async function moveListEntry(from, to) {
+    const list = selectedList;
+    if (!list) return;
+    const result = moveSectionItem(list.sections, from, to);
+    if (result?.duplicate) { setMessage(`«${result.item.title}» ya está en «${result.section.name}».`); return; }
+    if (!result?.sections) return;
+    const requestId = ++listOrderRequest.current;
+    setMessage('');
+    setLists((current) => current.map((entry) => entry.id === list.id ? { ...entry, sections: result.sections } : entry));
+    try {
+      const { list: updatedList } = await request(`/lists/${list.id}`, {
+        token: session.token,
+        method: 'PATCH',
+        body: JSON.stringify({ title: list.title, year: list.year, sections: result.sections, isPublic: list.isPublic })
+      });
+      if (requestId === listOrderRequest.current) setLists((current) => current.map((entry) => entry.id === updatedList.id ? updatedList : entry));
+    } catch (error) {
+      if (requestId === listOrderRequest.current) setLists((current) => current.map((entry) => entry.id === list.id ? list : entry));
+      setMessage(`No se pudo guardar el nuevo orden: ${error.message}`);
+    }
+  }
+
   function addGameToList(game, list, sectionIndex) {
     return addItemToList(list, sectionIndex, { title: game.name, note: '', rawgId: game.rawgId });
   }
@@ -675,7 +707,7 @@ function App() {
     setProfileImageUrl, profileSaving, saveProfile, createList, lists, listsLoading, selectedListId,
     setSelectedListId, setListEditing, listEditing, selectedList, toggleListVisibility, listSaving, deleteList,
     addLibraryGame, listDraft, setListDraft, saveList, updateListDraft, removeSection, updateSection, removeListItem,
-    moveListItem, addListItem, addSection, counts, query, setQuery, searchGames, searching, results,
+    moveListItem, updateListItem, moveDraftEntry, moveListEntry, addListItem, addSection, counts, query, setQuery, searchGames, searching, results,
     addGame, visibleGames, activeFilter, setActiveFilter, librarySearch, setLibrarySearch, librarySort, setLibrarySort, gamesLoading, noteDrafts, setNoteDrafts,
     updateGame, addGameToList, openAchievements, toggleAchievements, removeGame, achievements
   };

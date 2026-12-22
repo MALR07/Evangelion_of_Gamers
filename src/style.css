@@ -1257,3 +1257,26 @@ button.community-list-username:hover { text-decoration: underline; text-underlin
 .community-season select { min-height: 36px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, .3); border-radius: 0; background: transparent; color: #fff; font: 400 12px var(--hud); color-scheme: dark; }
 .community-season small { grid-column: 1 / -1; color: #b5a3d3; font: 400 10px var(--hud); letter-spacing: .1em; }
 .community-rank-empty { margin: 0 0 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+
+
+/* ── Arrastrar y soltar en las listas ─────────────────────────────── */
+.drag-hint { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-family: 'Share Tech Mono', monospace; font-size: 12px; letter-spacing: .04em; color: var(--muted, #6b7280); }
+.drag-hint span { color: var(--eva-green); font-size: 15px; }
+.ranked-game-card.draggable-card { grid-template-columns: 16px 70px minmax(0, 1fr); cursor: grab; position: relative; transition: transform .15s steps(3), opacity .15s, background-color .15s; user-select: none; }
+.ranked-game-card.draggable-card:active { cursor: grabbing; }
+.draggable-card img { -webkit-user-drag: none; pointer-events: none; }
+.drag-handle { color: var(--muted, #9ca3af); font-size: 15px; line-height: 1; opacity: .45; transition: opacity .15s, color .15s; }
+.draggable-card:hover .drag-handle, .draggable-card:focus-within .drag-handle { opacity: 1; color: var(--eva-green); }
+.draggable-card:hover { background: color-mix(in srgb, var(--eva-purple) 6%, transparent); }
+.drag-grip { cursor: grab; display: inline-flex; align-items: center; gap: 2px; user-select: none; }
+.drag-grip span { color: var(--eva-green); opacity: .6; }
+.drag-grip:hover span { opacity: 1; }
+.list-item-editor { position: relative; grid-template-columns: 40px minmax(130px, 1.2fr) minmax(100px, .8fr) 78px; }
+.list-item-editor .drag-grip { font-size: 11px; }
+.is-dragging { opacity: .35; outline: 2px dashed var(--eva-purple); outline-offset: -2px; }
+.drop-before::before, .drop-after::after { content: ''; position: absolute; left: 0; right: 0; height: 3px; background: var(--eva-lime, #9be22d); box-shadow: 0 0 10px var(--eva-lime, #9be22d); pointer-events: none; z-index: 2; animation: drop-blink .5s steps(2) infinite; }
+.drop-before::before { top: -2px; }
+.drop-after::after { bottom: -2px; }
+.drop-zone-active { outline: 2px dashed var(--eva-green); outline-offset: 4px; background: color-mix(in srgb, var(--eva-lime, #9be22d) 7%, transparent); }
+@keyframes drop-blink { 50% { opacity: .45; } }
+@media (max-width: 720px) { .list-item-editor { grid-template-columns: 34px minmax(0, 1fr) 72px; } }
