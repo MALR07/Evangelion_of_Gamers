@@ -224,13 +224,29 @@ async function ensureCacheTable() {
   await database().query('CREATE TABLE IF NOT EXISTS app_cache (key TEXT PRIMARY KEY, data JSONB NOT NULL, fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
 }
 
+// Plantillas cuyo texto visible es su último parámetro: {{color|black|Players' Voice}} → Players' Voice
+const WIKI_TEXT_TEMPLATES = /^(?:color|colour|nowrap|center|centre|small|big|resize|font color|lang|abbr|sort|nobold)$/i;
+
+function stripWikiTemplates(text) {
+  let current = text;
+  // Se resuelven de dentro hacia fuera hasta que no queden plantillas anidadas.
+  for (let guard = 0; guard < 10 && /\{\{[^{}]*\}\}/.test(current); guard += 1) {
+    current = current.replace(/\{\{([^{}]*)\}\}/g, (_, body) => {
+      const [name, ...params] = body.split('|');
+      const cleanName = name.trim();
+      if (/^(?:double[- ]dagger|dagger|‡)$/i.test(cleanName)) return '‡';
+      if (WIKI_TEXT_TEMPLATES.test(cleanName) && params.length) return params.at(-1).replace(/^\s*\w+\s*=\s*/, '');
+      return '';
+    });
+  }
+  return current.replace(/\{\{|\}\}/g, '');
+}
+
 function cleanWikiText(value) {
-  return String(value ?? '')
+  return stripWikiTemplates(String(value ?? '')
     .replace(/<ref[^>]*\/>/gi, '')
     .replace(/<ref[\s\S]*?<\/ref>/gi, '')
-    .replace(/\{\{\s*(?:double[- ]dagger|dagger|‡)[^}]*\}\}/gi, '‡')
-    .replace(/\{\{[^{}]*\}\}/g, '')
-    .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
+    .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'))
     .replace(/'{2,}/g, '')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
@@ -312,7 +328,7 @@ async function gameAwards() {
   let stored = null;
   try {
     await ensureCacheTable();
-    const result = await database().query("SELECT data, fetched_at AS \"fetchedAt\" FROM app_cache WHERE key = 'game-awards'");
+    const result = await database().query("SELECT data, fetched_at AS \"fetchedAt\" FROM app_cache WHERE key = 'game-awards-v2'");
     if (result.rowCount) stored = { ...result.rows[0].data, fetchedAt: new Date(result.rows[0].fetchedAt).toISOString() };
   } catch (error) {
     console.error(error);
@@ -326,7 +342,7 @@ async function gameAwards() {
     if (fresh) {
       const fetchedAt = new Date().toISOString();
       await database().query(
-        "INSERT INTO app_cache (key, data, fetched_at) VALUES ('game-awards', $1, $2) ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, fetched_at = EXCLUDED.fetched_at",
+        "INSERT INTO app_cache (key, data, fetched_at) VALUES ('game-awards-v2', $1, $2) ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, fetched_at = EXCLUDED.fetched_at",
         [JSON.stringify(fresh), fetchedAt]
       ).catch((error) => console.error(error));
       awardsMemoryCache = { ...fresh, fetchedAt };
