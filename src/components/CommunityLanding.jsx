@@ -7,6 +7,7 @@ import { AwardsPanel, EventBell, EventsPanel } from './CommunityExtras.jsx';
 
 const itemRef = (item) => item.rawgId || item.movieId || null;
 const listKindOf = (list) => list.kind === 'movies' ? 'movies' : 'games';
+const listSeason = (list) => Number(list.year) || (list.updatedAt ? new Date(list.updatedAt).getFullYear() : null);
 const coverMap = (list) => new Map((list.covers ?? []).map((cover) => [cover.rawgId ?? cover.movieId, cover.backgroundImage]));
 
 function countItems(list) {
@@ -93,7 +94,14 @@ export default function CommunityLanding({
   const kindLists = useMemo(() => lists.filter((list) => listKindOf(list) === listKind), [lists, listKind]);
   const listYears = [...new Set(kindLists.map((list) => String(list.year ?? '')).filter((year) => /^\d{4}$/.test(year)))].sort((a, b) => Number(b) - Number(a));
   const stats = useMemo(() => communityStats(lists), [lists]);
-  const kindStats = useMemo(() => communityStats(kindLists), [kindLists]);
+  // Los rankings van por temporada: el año de la lista (o el de su última actualización).
+  // El año en curso se calcula al cargar, así que el 1 de enero empieza solo una temporada nueva.
+  const currentYear = new Date().getFullYear();
+  const [rankYear, setRankYear] = useState(currentYear);
+  const rankYears = useMemo(() => [...new Set([currentYear, ...kindLists.map(listSeason)])].filter(Boolean).sort((a, b) => b - a), [kindLists, currentYear]);
+  const seasonLists = useMemo(() => kindLists.filter((list) => listSeason(list) === rankYear), [kindLists, rankYear]);
+  const kindStats = useMemo(() => communityStats(seasonLists), [seasonLists]);
+  const daysToReset = Math.ceil((new Date(currentYear + 1, 0, 1) - new Date()) / 86400000);
   const unit = (count) => isMovies ? (count === 1 ? 'TÍTULO' : 'TÍTULOS') : (count === 1 ? 'JUEGO' : 'JUEGOS');
   const filteredLists = kindLists.filter((list) => {
     const matchesAuthor = !normalizedAuthorQuery || (list.username || '').toLocaleLowerCase('es').includes(normalizedAuthorQuery);
@@ -232,8 +240,14 @@ export default function CommunityLanding({
         })}</div>}
         </div>
         {!loading && !error && kindLists.length > 0 && <aside className="community-aside" aria-label="Lo más destacado">
+          <section className="community-season">
+            <div><span className="community-season-label">TEMPORADA</span><strong>{rankYear}</strong></div>
+            <label><span className="visually-hidden">Elegir temporada</span><select value={rankYear} onChange={(event) => setRankYear(Number(event.target.value))}>{rankYears.map((year) => <option key={year} value={year}>{year}{year === currentYear ? ' · actual' : ''}</option>)}</select></label>
+            <small>{rankYear === currentYear ? `Se reinicia el 1 de enero · faltan ${daysToReset} ${daysToReset === 1 ? 'día' : 'días'}` : 'Temporada cerrada · clasificación final'}</small>
+          </section>
           <section className="community-rank-card">
-            <header><span className="eyebrow">HIGH SCORES</span><h3>Lo más listado</h3></header>
+            <header><span className="eyebrow">HIGH SCORES · {rankYear}</span><h3>Lo más listado</h3></header>
+            {!kindStats.topGames.length && <p className="community-rank-empty">{rankYear === currentYear ? `La temporada ${rankYear} acaba de empezar: todavía no hay listas de este año.` : `No hay listas de ${rankYear}.`}</p>}
             <ol className="community-top-games">{kindStats.topGames.map((game, index) => <li key={game.key} style={{ '--i': index }}>
               <span className="community-rank-pos">{index + 1}</span>
               {game.cover ? <img src={game.cover} alt="" loading="lazy" /> : <span className="community-cover-fallback">{game.title.slice(0, 1)}</span>}
@@ -241,7 +255,8 @@ export default function CommunityLanding({
             </li>)}</ol>
           </section>
           <section className="community-rank-card">
-            <header><span className="eyebrow">PILOTOS</span><h3>Top jugadores</h3></header>
+            <header><span className="eyebrow">PILOTOS · {rankYear}</span><h3>Top jugadores</h3></header>
+            {!kindStats.topPlayers.length && <p className="community-rank-empty">Aún nadie ha puntuado esta temporada. ¡El primer puesto está libre!</p>}
             <ol className="community-top-players">{kindStats.topPlayers.map((player, index) => <li key={player.username}>
               <button type="button" onClick={() => setAuthorQuery(player.username)} title={`Ver las listas de @${player.username}`}>
                 <span className="community-rank-pos">{index + 1}</span>

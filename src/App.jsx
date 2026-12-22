@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FEATURED_ARTWORKS, GOOGLE_CLIENT_ID, MOVIE_STARTER_SECTIONS, SESSION_KEY, STARTER_SECTIONS, THEME_KEY } from './config/constants.js';
 import { request } from './services/api.js';
 import { BrandLogo, ThemeToggle } from './components/shared.jsx';
@@ -8,7 +8,7 @@ import WorkspaceContent from './components/WorkspaceContent.jsx';
 import BingoView from './components/BingoView.jsx';
 import MoviesView from './components/MoviesView.jsx';
 import { Icon } from './components/icons.jsx';
-import { celebrate, useKonamiCode } from './components/RetroFx.jsx';
+import { BootSequence, celebrate, useKonamiCode } from './components/RetroFx.jsx';
 import { EventBell, useEventAlerts } from './components/CommunityExtras.jsx';
 import { loadGoogleIdentity, saveConsent, useConsent } from './components/Legal.jsx';
 
@@ -74,6 +74,20 @@ function App() {
   const [awards, setAwards] = useState(null);
 
   const consent = useConsent();
+
+  // Animación de arranque: solo al pasar de «sin sesión» a «con sesión», no al recargar la página.
+  const [booting, setBooting] = useState(false);
+  const [bootIntro, setBootIntro] = useState(false);
+  const previousToken = useRef(session?.token);
+  useEffect(() => {
+    if (!previousToken.current && session?.token) {
+      setBooting(true);
+      setBootIntro(true);
+    }
+    if (!session?.token) setBootIntro(false);
+    previousToken.current = session?.token;
+  }, [session?.token]);
+  const finishBoot = useCallback(() => setBooting(false), []);
 
   useKonamiCode();
   const eventAlerts = useEventAlerts(events);
@@ -681,6 +695,8 @@ function App() {
     ] }
   ];
 
+  let linkIndex = 0;
+
   if (!session?.token) {
     if (view === 'bingo' && authMode === 'landing') {
       return (
@@ -728,7 +744,8 @@ function App() {
   }
 
   return (
-    <div className={sidebarCollapsed ? 'app-shell sidebar-is-collapsed' : 'app-shell'}>
+    <div className={sidebarCollapsed ? 'app-shell sidebar-is-collapsed' : 'app-shell'} style={{ '--boot-delay': bootIntro ? '1.95s' : '0s' }}>
+      {booting && <BootSequence username={session.user?.username} onDone={finishBoot} />}
       <aside className="sidebar">
         <div className="sidebar-brand-stack"><BrandLogo href="#top" />
           <button type="button" className="sidebar-toggle icon-button" title={sidebarCollapsed ? 'Expandir barra lateral' : 'Ocultar barra lateral'} aria-label={sidebarCollapsed ? 'Expandir barra lateral' : 'Ocultar barra lateral'} aria-pressed={sidebarCollapsed} onClick={() => setSidebarCollapsed((current) => !current)}>{sidebarCollapsed ? '⇥' : '⇤'}</button>
@@ -740,6 +757,7 @@ function App() {
               {group.items.map((item) => (
                 <button
                   key={item.view}
+                  style={{ '--i': linkIndex++ }}
                   type="button"
                   className={view === item.view ? 'side-link side-link-active' : 'side-link'}
                   aria-current={view === item.view ? 'page' : undefined}

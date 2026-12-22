@@ -43,6 +43,44 @@ export function RetroToastHost() {
   );
 }
 
+const BOOT_LINES = ['NERV · SISTEMA MAGI EN LÍNEA', 'MELCHIOR-1 ............ OK', 'BALTHASAR-2 ........... OK', 'CASPER-3 .............. OK', 'CARGANDO DATOS DEL PILOTO'];
+
+// Secuencia de arranque al iniciar sesión: tipo entrada en el Entry Plug.
+export function BootSequence({ username, onDone }) {
+  const [progress, setProgress] = useState(0);
+
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setProgress(100);
+      const timer = window.setTimeout(onDone, 400);
+      return () => window.clearTimeout(timer);
+    }
+    let value = 0;
+    const interval = window.setInterval(() => {
+      value = Math.min(100, value + 6 + Math.random() * 9);
+      setProgress(value);
+      if (value >= 100) window.clearInterval(interval);
+    }, 75);
+    const done = window.setTimeout(onDone, 2200);
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(done);
+    };
+  }, [onDone]);
+
+  return (
+    <div className="boot-overlay" role="status" aria-label="Iniciando sesión">
+      <div className="boot-panel">
+        <span className="boot-kicker">ENTRY PLUG · PILOTO @{username || 'jugador'}</span>
+        <ul className="boot-lines" aria-hidden="true">{BOOT_LINES.map((line, index) => <li key={line} style={{ '--i': index }}>{line}</li>)}</ul>
+        <div className="boot-sync"><span>SINCRONIZACIÓN</span><strong>{progress.toFixed(1)}%</strong></div>
+        <div className="boot-bar" aria-hidden="true"><i style={{ width: `${progress}%` }} /></div>
+        <p className="boot-welcome">{progress >= 100 ? 'ACCESO AUTORIZADO · BIENVENIDO' : 'ESTABLECIENDO CONEXIÓN NEURONAL…'}</p>
+      </div>
+    </div>
+  );
+}
+
 // Barra de carga por bloques, estilo cartucho.
 export function PixelLoader({ label = 'CARGANDO' }) {
   return (
