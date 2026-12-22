@@ -25,6 +25,9 @@ export function GameSignals({ game }) {
     game.rating ? `Nota ${game.rating}/10` : '',
     game.platinum ? 'Platino' : '',
     game.replayed ? 'Rejugado' : '',
+    game.mediaType === 'tv' ? 'Serie' : '',
+    game.favorite ? 'Favorita' : '',
+    game.rewatched ? 'Revista' : '',
     game.recommended ? 'Recomendado' : ''
   ].filter(Boolean);
   return <div className="game-signals">{signals.map((signal) => <span key={signal}>{signal}</span>)}{game.notes && <small>{game.notes}</small>}</div>;

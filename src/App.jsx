@@ -1,11 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FEATURED_ARTWORKS, GOOGLE_CLIENT_ID, SESSION_KEY, STARTER_SECTIONS, THEME_KEY } from './config/constants.js';
+import { FEATURED_ARTWORKS, GOOGLE_CLIENT_ID, MOVIE_STARTER_SECTIONS, SESSION_KEY, STARTER_SECTIONS, THEME_KEY } from './config/constants.js';
 import { request } from './services/api.js';
 import { BrandLogo, ThemeToggle } from './components/shared.jsx';
 import CommunityLanding from './components/CommunityLanding.jsx';
 import AuthScreen from './components/AuthScreen.jsx';
 import WorkspaceContent from './components/WorkspaceContent.jsx';
 import BingoView from './components/BingoView.jsx';
+import MoviesView from './components/MoviesView.jsx';
+import { Icon } from './components/icons.jsx';
+import { celebrate, useKonamiCode } from './components/RetroFx.jsx';
+import { EventBell, useEventAlerts } from './components/CommunityExtras.jsx';
+import { loadGoogleIdentity, saveConsent, useConsent } from './components/Legal.jsx';
+
+const VIEW_TITLES = {
+  games: 'VIDEOJUEGOS',
+  movies: 'PELÍCULAS Y SERIES',
+  lists: 'LISTAS',
+  community: 'COMUNIDAD',
+  bingo: 'BINGO GOTY',
+  profile: 'PERFIL',
+  admin: 'ADMINISTRACIÓN'
+};
 
 function App() {
   const [session, setSession] = useState(() => {
@@ -51,6 +66,47 @@ function App() {
   const [newsLoading, setNewsLoading] = useState(true);
   const [spotlight, setSpotlight] = useState(() => FEATURED_ARTWORKS[0]);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem(THEME_KEY) === 'dark');
+  const [movies, setMovies] = useState([]);
+  const [moviesLoading, setMoviesLoading] = useState(false);
+
+  const [events, setEvents] = useState([]);
+  const [eventsLoading, setEventsLoading] = useState(true);
+  const [awards, setAwards] = useState(null);
+
+  const consent = useConsent();
+
+  useKonamiCode();
+  const eventAlerts = useEventAlerts(events);
+
+  useEffect(() => {
+    let active = true;
+    const loadEvents = () => request('/events')
+      .then(({ events: entries }) => { if (active) setEvents(entries || []); })
+      .catch(() => {})
+      .finally(() => { if (active) setEventsLoading(false); });
+    loadEvents();
+    request('/awards').then(({ awards: data }) => { if (active) setAwards(data); }).catch(() => {});
+    const interval = window.setInterval(loadEvents, 30 * 60 * 1000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  function openEvents() {
+    eventAlerts.markRead();
+    setView('community');
+    window.setTimeout(() => document.getElementById('eventos')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 450);
+  }
+
+  useEffect(() => {
+    if (!session?.token) return;
+    setMoviesLoading(true);
+    request('/movies', { token: session.token })
+      .then(({ movies: entries }) => setMovies(entries))
+      .catch(() => setMovies([]))
+      .finally(() => setMoviesLoading(false));
+  }, [session?.token]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = darkMode ? 'dark' : 'light';
@@ -84,19 +140,18 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (session?.token || authMode === 'landing' || !GOOGLE_CLIENT_ID) return undefined;
-    const renderGoogleButton = () => {
+    // El script de Google solo se carga si se aceptaron los servicios de terceros en el aviso de cookies.
+    if (session?.token || authMode === 'landing' || !GOOGLE_CLIENT_ID || !consent?.thirdParty) return undefined;
+    let active = true;
+    loadGoogleIdentity().then(() => {
       const container = document.getElementById('google-signin-button');
-      if (!container || !window.google?.accounts?.id) return;
+      if (!active || !container || !window.google?.accounts?.id) return;
       container.replaceChildren();
       window.google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: handleGoogleCredential });
       window.google.accounts.id.renderButton(container, { theme: darkMode ? 'filled_black' : 'outline', size: 'large', width: 360, text: 'continue_with', shape: 'rectangular' });
-    };
-    const script = document.getElementById('google-identity-script');
-    script?.addEventListener('load', renderGoogleButton);
-    renderGoogleButton();
-    return () => script?.removeEventListener('load', renderGoogleButton);
-  }, [authMode, darkMode, session?.token]);
+    }).catch((error) => { if (active) setMessage(error.message); });
+    return () => { active = false; };
+  }, [authMode, darkMode, session?.token, consent?.thirdParty]);
 
   useEffect(() => {
     let active = true;
@@ -207,6 +262,7 @@ function App() {
     localStorage.removeItem(SESSION_KEY);
     setSession(null);
     setGames([]);
+    setMovies([]);
     setLists([]);
     setSelectedListId('');
     setListDraft(null);
@@ -301,6 +357,7 @@ function App() {
       });
       setGames((current) => [added, ...current]);
       setResults((current) => current.filter((result) => result.id !== game.id));
+      celebrate(added.name, 'Añadido a tu biblioteca');
     } catch (error) {
       setMessage(error.message);
     }
@@ -318,6 +375,7 @@ function App() {
       });
       setGames((current) => [game, ...current]);
       setMessage(`${game.name} añadido a tu biblioteca.`);
+      celebrate(game.name, 'Fichado desde la comunidad');
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -334,6 +392,8 @@ function App() {
         method: 'PATCH',
         body: JSON.stringify(changes)
       });
+      if (changes.status === 'Completado' && game.status !== 'Completado') celebrate(game.name, 'Juego completado');
+      if (changes.platinum === true) celebrate(game.name, '¡Platino conseguido!');
     } catch (error) {
       setGames(previous);
       setMessage(error.message);
@@ -349,13 +409,15 @@ function App() {
     }
   }
 
-  async function createList() {
+  async function createList(kind = 'games') {
     setMessage('');
     try {
       const { list } = await request('/lists', {
         token: session.token,
         method: 'POST',
-        body: JSON.stringify({ title: 'Ranking Jugados', year: new Date().getFullYear(), sections: STARTER_SECTIONS, isPublic: false })
+        body: JSON.stringify(kind === 'movies'
+          ? { kind, title: 'Ranking Películas', year: new Date().getFullYear(), sections: MOVIE_STARTER_SECTIONS, isPublic: false }
+          : { kind, title: 'Ranking Jugados', year: new Date().getFullYear(), sections: STARTER_SECTIONS, isPublic: false })
       });
       setLists((current) => [list, ...current]);
       setSelectedListId(list.id);
@@ -512,11 +574,19 @@ function App() {
     updateSection(sectionIndex, { items });
   }
 
-  async function addGameToList(game, list, sectionIndex) {
+  function addGameToList(game, list, sectionIndex) {
+    return addItemToList(list, sectionIndex, { title: game.name, note: '', rawgId: game.rawgId });
+  }
+
+  function addMovieToList(movie, list, sectionIndex) {
+    return addItemToList(list, sectionIndex, { title: movie.title, note: '', movieId: movie.movieId });
+  }
+
+  async function addItemToList(list, sectionIndex, newItem) {
     const section = list.sections[sectionIndex];
-    if (section.items.some((item) => item.rawgId === game.rawgId)) return;
+    if (section.items.some((item) => (newItem.rawgId && item.rawgId === newItem.rawgId) || (newItem.movieId && item.movieId === newItem.movieId))) return;
     const sections = list.sections.map((entry, index) => index === sectionIndex
-      ? { ...entry, items: [...entry.items, { title: game.name, note: '', rawgId: game.rawgId }] }
+      ? { ...entry, items: [...entry.items, newItem] }
       : entry);
     setListSaving(true);
     setMessage('');
@@ -527,7 +597,8 @@ function App() {
         body: JSON.stringify({ title: list.title, year: list.year, sections, isPublic: list.isPublic })
       });
       setLists((current) => current.map((entry) => entry.id === updatedList.id ? updatedList : entry));
-      setMessage(`${game.name} añadido a «${section.name}».`);
+      setMessage(`${newItem.title} añadido a «${section.name}».`);
+      celebrate(newItem.title, `Añadido a «${section.name}»`);
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -535,9 +606,35 @@ function App() {
     }
   }
 
-  async function addLibraryGame(sectionIndex, rawgId) {
-    const game = games.find((entry) => entry.rawgId === rawgId);
-    if (selectedList && game) await addGameToList(game, selectedList, sectionIndex);
+  async function addLibraryGame(sectionIndex, id) {
+    if (!selectedList) return;
+    if (selectedList.kind === 'movies') {
+      const movie = movies.find((entry) => entry.movieId === id);
+      if (movie) await addMovieToList(movie, selectedList, sectionIndex);
+      return;
+    }
+    const game = games.find((entry) => entry.rawgId === id);
+    if (game) await addGameToList(game, selectedList, sectionIndex);
+  }
+
+  async function addCommunityMovie(item, poster) {
+    if (!item.movieId) return;
+    setCommunityAddingId(item.movieId);
+    setMessage('');
+    try {
+      const { movie } = await request('/movies', {
+        token: session.token,
+        method: 'POST',
+        body: JSON.stringify({ id: item.movieId, title: item.title, poster: poster ?? null })
+      });
+      setMovies((current) => [movie, ...current]);
+      setMessage(`${movie.title} añadida a tu videoteca.`);
+      celebrate(movie.title, 'Fichada desde la comunidad');
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setCommunityAddingId('');
+    }
   }
 
   async function toggleAchievements(game) {
@@ -557,8 +654,8 @@ function App() {
   }
 
   const workspaceData = {
-    view, communityLists, communityLoading, communityError, news, newsLoading, spotlight,
-    games, darkMode, setDarkMode, communityAddingId, message, setMessage, addCommunityGame, setView,
+    view, communityLists, communityLoading, communityError, news, newsLoading, spotlight, events, eventsLoading, awards, eventAlerts,
+    games, movies, addCommunityMovie, darkMode, setDarkMode, communityAddingId, message, setMessage, addCommunityGame, setView,
     adminUsers, adminLoading, session, updateAdminRole, updateAdminPassword, adminPasswordDrafts,
     setAdminPasswordDrafts, removeAdminUser, profileUsername, setProfileUsername, profileImageUrl,
     setProfileImageUrl, profileSaving, saveProfile, createList, lists, listsLoading, selectedListId,
@@ -568,6 +665,22 @@ function App() {
     addGame, visibleGames, activeFilter, setActiveFilter, librarySearch, setLibrarySearch, librarySort, setLibrarySort, gamesLoading, noteDrafts, setNoteDrafts,
     updateGame, addGameToList, openAchievements, toggleAchievements, removeGame, achievements
   };
+  const navGroups = [
+    { code: '01', label: 'BIBLIOTECA', items: [
+      { view: 'games', icon: 'games', label: 'Videojuegos', count: counts.all },
+      { view: 'movies', icon: 'movies', label: 'Películas y series', count: movies.length },
+      { view: 'lists', icon: 'lists', label: 'Mis listas', count: lists.length }
+    ] },
+    { code: '02', label: 'COMUNIDAD', items: [
+      { view: 'community', icon: 'community', label: 'Explorar listas', count: communityLists.length },
+      { view: 'bingo', icon: 'bingo', label: 'Bingo GOTY' }
+    ] },
+    { code: '03', label: 'CUENTA', items: [
+      { view: 'profile', icon: 'profile', label: 'Mi perfil' },
+      ...(session?.user?.role === 'admin' ? [{ view: 'admin', icon: 'admin', label: 'Administración' }] : [])
+    ] }
+  ];
+
   if (!session?.token) {
     if (view === 'bingo' && authMode === 'landing') {
       return (
@@ -578,7 +691,7 @@ function App() {
       );
     }
     if (authMode === 'landing') {
-      return <CommunityLanding lists={communityLists} loading={communityLoading} error={communityError} latestNews={news} newsLoading={newsLoading} spotlight={spotlight} libraryGames={new Map(games.map((game) => [game.rawgId, game]))} darkMode={darkMode} onToggleTheme={() => setDarkMode((current) => !current)} onLogin={() => setAuthMode('login')} onRegister={() => setAuthMode('register')} onBingo={() => setView('bingo')} />;
+      return <CommunityLanding lists={communityLists} loading={communityLoading} error={communityError} latestNews={news} newsLoading={newsLoading} events={events} eventsLoading={eventsLoading} awards={awards} eventAlerts={eventAlerts} spotlight={spotlight} libraryGames={new Map(games.map((game) => [game.rawgId, game]))} darkMode={darkMode} onToggleTheme={() => setDarkMode((current) => !current)} onLogin={() => setAuthMode('login')} onRegister={() => setAuthMode('register')} onBingo={() => setView('bingo')} />;
     }
     return <AuthScreen
       authMode={authMode}
@@ -591,6 +704,8 @@ function App() {
       message={message}
       authLoading={authLoading}
       googleLoading={googleLoading}
+      googleConsent={Boolean(consent?.thirdParty)}
+      onEnableGoogle={() => saveConsent({ thirdParty: true })}
       darkMode={darkMode}
       spotlight={spotlight}
       onToggleTheme={() => setDarkMode((current) => !current)}
@@ -618,19 +733,35 @@ function App() {
         <div className="sidebar-brand-stack"><BrandLogo href="#top" />
           <button type="button" className="sidebar-toggle icon-button" title={sidebarCollapsed ? 'Expandir barra lateral' : 'Ocultar barra lateral'} aria-label={sidebarCollapsed ? 'Expandir barra lateral' : 'Ocultar barra lateral'} aria-pressed={sidebarCollapsed} onClick={() => setSidebarCollapsed((current) => !current)}>{sidebarCollapsed ? '⇥' : '⇤'}</button>
         </div>
-        <div className="side-label">BIBLIOTECA</div>
-        <button className={view === 'games' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('games')}><span>▦</span> Mis juegos <span className="side-count">{counts.all}</span></button>
-        <button className={view === 'lists' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('lists')}><span>☷</span> Mis listas <span className="side-count">{lists.length}</span></button>
-        <button className={view === 'bingo' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('bingo')}><span>▦</span> Bingo GOTY</button>
-        <button className={view === 'community' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('community')}><span>◎</span> Comunidad <span className="side-count">{communityLists.length}</span></button>
-        <button className={view === 'profile' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('profile')}><span>◉</span> Mi perfil</button>
-        {session.user?.role === 'admin' && <button className={view === 'admin' ? 'side-link side-link-active' : 'side-link'} onClick={() => setView('admin')}><span>⚙</span> Administración</button>}
-        <div className="sidebar-bottom"><span className="user-avatar">{session.user?.profileImage ? <img className="profile-avatar-image" src={session.user.profileImage} alt={`Foto de ${session.user.username}`} /> : session.user?.username?.[0]?.toUpperCase() ?? 'J'}</span><div className="user-info"><strong>{session.user?.username ?? 'Mi cuenta'}</strong><span>Mi cuenta</span></div><button className="icon-button logout" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={signOut}>↪</button></div>
+        <nav className="side-nav" aria-label="Navegación principal">
+          {navGroups.map((group) => (
+            <div className="side-group" key={group.label}>
+              <div className="side-label"><span>{group.code}</span>{group.label}</div>
+              {group.items.map((item) => (
+                <button
+                  key={item.view}
+                  type="button"
+                  className={view === item.view ? 'side-link side-link-active' : 'side-link'}
+                  aria-current={view === item.view ? 'page' : undefined}
+                  title={sidebarCollapsed ? item.label : undefined}
+                  onClick={() => setView(item.view)}
+                >
+                  <span className="side-icon"><Icon name={item.icon} /></span>
+                  <span className="side-text">{item.label}</span>
+                  {item.count !== undefined && <span className="side-count">{String(item.count).padStart(2, '0')}</span>}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <div className="sidebar-bottom"><span className="user-avatar">{session.user?.profileImage ? <img className="profile-avatar-image" src={session.user.profileImage} alt={`Foto de ${session.user.username}`} /> : session.user?.username?.[0]?.toUpperCase() ?? 'J'}</span><div className="user-info"><strong>{session.user?.username ?? 'Mi cuenta'}</strong><span>{session.user?.role === 'admin' ? 'PILOTO · ADMIN' : 'PILOTO'}</span></div><button className="icon-button logout" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={signOut}><Icon name="logout" /></button></div>
       </aside>
 
       <main className="main-content" id="top">
-        {view !== 'community' && <header className="topbar"><span>MI ESPACIO <span className="crumb">/</span> {view === 'games' ? 'VIDEOJUEGOS' : view === 'lists' ? 'LISTAS' : view === 'bingo' ? 'BINGO GOTY' : view === 'admin' ? 'ADMINISTRACIÓN' : 'PERFIL'}</span><div className="topbar-actions"><span className="online-dot">TU COLECCIÓN, SIEMPRE A MANO</span><ThemeToggle darkMode={darkMode} onToggle={() => setDarkMode((current) => !current)} /></div></header>}
-<WorkspaceContent data={workspaceData} />
+        {view !== 'community' && <header className="topbar"><span>MI ESPACIO <span className="crumb">/</span> {VIEW_TITLES[view] ?? 'PERFIL'}</span><div className="topbar-actions"><span className="online-dot">SINCRONIZACIÓN ESTABLE</span><EventBell alerts={eventAlerts} onOpen={openEvents} /><ThemeToggle darkMode={darkMode} onToggle={() => setDarkMode((current) => !current)} /></div></header>}
+        <div className="view-stage" key={view}>
+          {view === 'movies' ? <MoviesView session={session} movies={movies} setMovies={setMovies} moviesLoading={moviesLoading} lists={lists} listSaving={listSaving} addMovieToList={addMovieToList} /> : <WorkspaceContent data={workspaceData} />}
+        </div>
       </main>
     </div>
   );

@@ -46,7 +46,34 @@ CREATE TABLE IF NOT EXISTS user_lists (
 );
 
 ALTER TABLE user_lists ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE user_lists ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'games';
 CREATE INDEX IF NOT EXISTS user_lists_user_updated_idx ON user_lists (user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS movie_entries (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  movie_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  poster TEXT,
+  released DATE,
+  director TEXT,
+  genre TEXT,
+  overview TEXT,
+  rating SMALLINT CHECK (rating BETWEEN 1 AND 10),
+  status TEXT NOT NULL DEFAULT 'Por ver' CHECK (status IN ('Por ver', 'Viendo', 'Vista', 'Abandonada')),
+  favorite BOOLEAN NOT NULL DEFAULT FALSE,
+  rewatched BOOLEAN NOT NULL DEFAULT FALSE,
+  recommended BOOLEAN NOT NULL DEFAULT FALSE,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, movie_id)
+);
+
+ALTER TABLE movie_entries ADD COLUMN IF NOT EXISTS media_type TEXT NOT NULL DEFAULT 'movie';
+ALTER TABLE movie_entries ADD COLUMN IF NOT EXISTS seasons SMALLINT;
+ALTER TABLE movie_entries ADD COLUMN IF NOT EXISTS current_season SMALLINT;
+
+CREATE INDEX IF NOT EXISTS movie_entries_user_created_idx ON movie_entries (user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS bingo_boards (
   id SMALLINT PRIMARY KEY CHECK (id = 1),

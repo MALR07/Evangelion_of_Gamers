@@ -169,6 +169,175 @@ async function gamingNews() {
   return newsCache.entries;
 }
 
+// --- Eventos y directos: titulares recientes de Google News por evento ---
+const GAMING_EVENTS = [
+  { id: 'state-of-play', name: 'State of Play', brand: 'PlayStation', query: '"State of Play" PlayStation', season: 'Varias emisiones al año, sin fecha fija', months: null, url: 'https://blog.playstation.com/' },
+  { id: 'nintendo-direct', name: 'Nintendo Direct', brand: 'Nintendo', query: '"Nintendo Direct"', season: 'Varias emisiones al año; se anuncian con pocos días de antelación', months: null, url: 'https://www.nintendo.com/nintendo-direct/' },
+  { id: 'xbox-showcase', name: 'Xbox Showcase', brand: 'Xbox', query: '"Xbox Games Showcase" OR "Xbox Developer Direct" OR "Xbox Showcase"', season: 'Developer Direct en enero · Games Showcase en junio', months: [1, 6], url: 'https://news.xbox.com/' },
+  { id: 'summer-game-fest', name: 'Summer Game Fest', brand: 'SGF', query: '"Summer Game Fest"', season: 'Principios de junio', months: [6], url: 'https://www.summergamefest.com/' },
+  { id: 'gamescom', name: 'Gamescom', brand: 'Colonia', query: 'Gamescom "Opening Night Live" OR "Gamescom"', season: 'Finales de agosto', months: [8], url: 'https://www.gamescom.global/' },
+  { id: 'tokyo-game-show', name: 'Tokyo Game Show', brand: 'TGS', query: '"Tokyo Game Show"', season: 'Finales de septiembre', months: [9], url: 'https://tgs.nikkeibp.co.jp/' },
+  { id: 'the-game-awards', name: 'The Game Awards', brand: 'TGA', query: '"The Game Awards"', season: 'Diciembre', months: [11, 12], url: 'https://thegameawards.com/' }
+];
+let eventsCache = { expiresAt: 0, events: [] };
+
+function parseGoogleNewsFeed(xml) {
+  return [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].flatMap(([, item]) => {
+    const source = rssField(item, 'source');
+    let title = rssField(item, 'title');
+    if (source && title.endsWith(` - ${source}`)) title = title.slice(0, -(source.length + 3));
+    const url = rssField(item, 'link');
+    const publishedAt = rssField(item, 'pubDate');
+    const timestamp = Date.parse(publishedAt);
+    if (!title || !url.startsWith('https://') || !Number.isFinite(timestamp)) return [];
+    return [{ id: rssField(item, 'guid') || url, title, source, url, publishedAt: new Date(timestamp).toISOString() }];
+  });
+}
+
+async function gamingEvents() {
+  if (eventsCache.expiresAt > Date.now()) return eventsCache.events;
+  const results = await Promise.allSettled(GAMING_EVENTS.map(async (event) => {
+    const url = new URL('https://news.google.com/rss/search');
+    url.searchParams.set('q', `${event.query} when:30d`);
+    url.searchParams.set('hl', 'es');
+    url.searchParams.set('gl', 'ES');
+    url.searchParams.set('ceid', 'ES:es');
+    const result = await fetch(url, { headers: { accept: 'application/rss+xml, application/xml' }, signal: AbortSignal.timeout(10000) });
+    if (!result.ok) throw new Error(`Google News respondió ${result.status}.`);
+    return parseGoogleNewsFeed(decodeFeedXml(await result.arrayBuffer()))
+      .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
+      .slice(0, 4);
+  }));
+  const events = GAMING_EVENTS.map(({ query, ...event }, index) => ({
+    ...event,
+    headlines: results[index].status === 'fulfilled' ? results[index].value : []
+  }));
+  const anyHeadlines = events.some((event) => event.headlines.length);
+  eventsCache = { expiresAt: Date.now() + (anyHeadlines ? 90 : 5) * 60 * 1000, events };
+  return events;
+}
+
+// --- The Game Awards: ganadores (o nominados) leídos de Wikipedia, en caché un mes ---
+let awardsMemoryCache = null;
+
+async function ensureCacheTable() {
+  await database().query('CREATE TABLE IF NOT EXISTS app_cache (key TEXT PRIMARY KEY, data JSONB NOT NULL, fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
+}
+
+function cleanWikiText(value) {
+  return String(value ?? '')
+    .replace(/<ref[^>]*\/>/gi, '')
+    .replace(/<ref[\s\S]*?<\/ref>/gi, '')
+    .replace(/\{\{\s*(?:double[- ]dagger|dagger|‡)[^}]*\}\}/gi, '‡')
+    .replace(/\{\{[^{}]*\}\}/g, '')
+    .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
+    .replace(/'{2,}/g, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripCellAttributes(value) {
+  return value.replace(/^[^[\]|]*=\s*"[^"]*"[^[\]|]*\|(?!\|)/, '');
+}
+
+function parseAwardEntry(line) {
+  const text = cleanWikiText(line.replace(/^\*+\s*/, '')).replace(/[‡†]/g, '').trim();
+  const [title, ...by] = text.split(/\s+[–—-]\s+/);
+  return { title: title.trim(), by: by.join(' – ').trim() || null };
+}
+
+function parseGameAwards(wikitext) {
+  const start = wikitext.search(/==\s*Winners and nominees\s*==/i);
+  if (start < 0) return null;
+  const tableStart = wikitext.indexOf('{|', start);
+  const tableEnd = wikitext.indexOf('\n|}', tableStart);
+  if (tableStart < 0 || tableEnd < 0) return null;
+  const headers = [];
+  const cells = [];
+  for (const rawLine of wikitext.slice(tableStart, tableEnd).split('\n')) {
+    const line = rawLine.trim();
+    if (line.startsWith('!')) {
+      for (const part of line.slice(1).split('!!')) headers.push(cleanWikiText(stripCellAttributes(part.trim())));
+    } else if (line.startsWith('|') && !/^\|[-}+]/.test(line)) {
+      const content = stripCellAttributes(line.slice(1).trim());
+      cells.push(content ? [content] : []);
+    } else if (line.startsWith('*') && cells.length) {
+      cells.at(-1).push(line);
+    }
+  }
+  const categories = headers.slice(0, cells.length).map((name, index) => {
+    const lines = cells[index].filter((line) => line.startsWith('*'));
+    const winnerLine = lines.find((line) => /^\*[^*]/.test(line) && (line.includes("'''") || /‡|dagger/i.test(line)));
+    const nominees = lines.filter((line) => line !== winnerLine).map(parseAwardEntry).filter((entry) => entry.title);
+    return { name, winner: winnerLine ? parseAwardEntry(winnerLine) : null, nominees: nominees.slice(0, 6) };
+  }).filter((category) => category.name && (category.winner || category.nominees.length));
+  if (!categories.length) return null;
+  return { categories: categories.slice(0, 32), status: categories.some((category) => category.winner) ? 'winners' : 'nominees' };
+}
+
+async function fetchGameAwards() {
+  const currentYear = new Date().getFullYear();
+  for (const year of [currentYear, currentYear - 1]) {
+    const url = new URL('https://en.wikipedia.org/w/api.php');
+    for (const [key, value] of Object.entries({ action: 'parse', page: `The Game Awards ${year}`, prop: 'wikitext', format: 'json', formatversion: '2', redirects: '1' })) url.searchParams.set(key, value);
+    const result = await fetch(url, { headers: { 'user-agent': 'TierlistGamesApp/1.0 (personal project)' }, signal: AbortSignal.timeout(12000) });
+    if (!result.ok) continue;
+    const data = await result.json();
+    const parsed = data.parse?.wikitext ? parseGameAwards(data.parse.wikitext) : null;
+    if (!parsed) continue;
+    if (process.env.RAWG_API_KEY) {
+      const titles = [...new Set(parsed.categories.slice(0, 14).map((category) => (category.winner ?? category.nominees[0])?.title).filter(Boolean))];
+      const covers = await Promise.allSettled(titles.map((title) => rawg('games', { search: title, page_size: '1' })));
+      const coverByTitle = new Map(titles.map((title, index) => [title, covers[index].status === 'fulfilled' ? covers[index].value.results?.[0]?.background_image ?? null : null]));
+      for (const category of parsed.categories) {
+        if (category.winner) category.winner.image = coverByTitle.get(category.winner.title) ?? null;
+        category.nominees.forEach((entry) => { entry.image = coverByTitle.get(entry.title) ?? null; });
+      }
+    }
+    return { year, ...parsed, source: `https://en.wikipedia.org/wiki/The_Game_Awards_${year}` };
+  }
+  return null;
+}
+
+function awardsTtl() {
+  // En noviembre y diciembre (nominaciones y gala) se revisa cada 12 horas; el resto del año, una vez al mes.
+  const month = new Date().getMonth() + 1;
+  return (month >= 11 ? 12 * 60 * 60 : 30 * 24 * 60 * 60) * 1000;
+}
+
+async function gameAwards() {
+  if (awardsMemoryCache && Date.now() - Date.parse(awardsMemoryCache.fetchedAt) < awardsTtl()) return awardsMemoryCache;
+  let stored = null;
+  try {
+    await ensureCacheTable();
+    const result = await database().query("SELECT data, fetched_at AS \"fetchedAt\" FROM app_cache WHERE key = 'game-awards'");
+    if (result.rowCount) stored = { ...result.rows[0].data, fetchedAt: new Date(result.rows[0].fetchedAt).toISOString() };
+  } catch (error) {
+    console.error(error);
+  }
+  if (stored && Date.now() - Date.parse(stored.fetchedAt) < awardsTtl()) {
+    awardsMemoryCache = stored;
+    return stored;
+  }
+  try {
+    const fresh = await fetchGameAwards();
+    if (fresh) {
+      const fetchedAt = new Date().toISOString();
+      await database().query(
+        "INSERT INTO app_cache (key, data, fetched_at) VALUES ('game-awards', $1, $2) ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, fetched_at = EXCLUDED.fetched_at",
+        [JSON.stringify(fresh), fetchedAt]
+      ).catch((error) => console.error(error));
+      awardsMemoryCache = { ...fresh, fetchedAt };
+      return awardsMemoryCache;
+    }
+  } catch (error) {
+    console.error(error);
+  }
+  return stored;
+}
+
 async function randomGameSpotlight() {
   if (spotlightCache.expiresAt <= Date.now()) {
     const featuredSearches = [
@@ -359,6 +528,204 @@ async function searchGames(search) {
   }
 }
 
+const MOVIE_STATUSES = ['Por ver', 'Viendo', 'Vista', 'Abandonada'];
+const MOVIE_COLUMNS = 'id, movie_id AS "movieId", media_type AS "mediaType", title, poster, released, director, genre, overview, seasons, current_season AS "currentSeason", rating, status, favorite, rewatched, recommended, notes';
+const TMDB_IMAGE = 'https://image.tmdb.org/t/p/w342';
+
+// Los identificadores llevan el tipo en el prefijo: tmdb: / itunes: (películas), tmdb-tv: / itunes-tv: (series).
+function mediaTypeFromId(id) {
+  return /^(?:tmdb|itunes)-tv:/.test(String(id)) ? 'tv' : 'movie';
+}
+let moviesSchemaReady;
+
+function ensureMoviesTable() {
+  moviesSchemaReady ??= database().query(`
+    CREATE TABLE IF NOT EXISTS movie_entries (
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      movie_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      poster TEXT,
+      released DATE,
+      director TEXT,
+      genre TEXT,
+      overview TEXT,
+      rating SMALLINT CHECK (rating BETWEEN 1 AND 10),
+      status TEXT NOT NULL DEFAULT 'Por ver' CHECK (status IN ('Por ver', 'Viendo', 'Vista', 'Abandonada')),
+      favorite BOOLEAN NOT NULL DEFAULT FALSE,
+      rewatched BOOLEAN NOT NULL DEFAULT FALSE,
+      recommended BOOLEAN NOT NULL DEFAULT FALSE,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, movie_id)
+    )
+  `).then(() => database().query('CREATE INDEX IF NOT EXISTS movie_entries_user_created_idx ON movie_entries (user_id, created_at DESC)'))
+    .then(() => database().query("ALTER TABLE movie_entries ADD COLUMN IF NOT EXISTS media_type TEXT NOT NULL DEFAULT 'movie'"))
+    .then(() => database().query('ALTER TABLE movie_entries ADD COLUMN IF NOT EXISTS seasons SMALLINT'))
+    .then(() => database().query('ALTER TABLE movie_entries ADD COLUMN IF NOT EXISTS current_season SMALLINT'))
+    .catch((error) => {
+      moviesSchemaReady = null;
+      throw error;
+    });
+  return moviesSchemaReady;
+}
+
+function tmdbRequest(path, params = {}) {
+  const key = process.env.TMDB_API_KEY;
+  const url = new URL(`https://api.themoviedb.org/3/${path}`);
+  url.searchParams.set('language', 'es-ES');
+  for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+  const headers = {};
+  // Las claves v4 son tokens largos (Bearer); las v3 son cortas y van por query.
+  if (key.length > 40) headers.authorization = `Bearer ${key}`;
+  else url.searchParams.set('api_key', key);
+  return fetch(url, { headers, signal: AbortSignal.timeout(10000) }).then((result) => {
+    if (!result.ok) throw new Error(`TMDB respondió con estado ${result.status}.`);
+    return result.json();
+  });
+}
+
+async function searchTmdb(search, type) {
+  const data = await tmdbRequest(type === 'tv' ? 'search/tv' : 'search/movie', { query: search, include_adult: 'false' });
+  return (data.results ?? []).slice(0, 12).map((entry) => ({
+    id: `${type === 'tv' ? 'tmdb-tv' : 'tmdb'}:${entry.id}`,
+    mediaType: type,
+    title: type === 'tv' ? (entry.name || entry.original_name) : (entry.title || entry.original_title),
+    poster: entry.poster_path ? `${TMDB_IMAGE}${entry.poster_path}` : null,
+    released: (type === 'tv' ? entry.first_air_date : entry.release_date) || null,
+    director: null,
+    genre: null,
+    overview: entry.overview || null,
+    seasons: null,
+    source: 'TMDB'
+  }));
+}
+
+// Ficha completa de TMDB al añadir: director o creador, género y número de temporadas.
+async function tmdbDetails(movieId) {
+  const match = String(movieId).match(/^tmdb(-tv)?:(\d+)$/);
+  if (!match || !process.env.TMDB_API_KEY) return null;
+  const isTv = Boolean(match[1]);
+  const data = await tmdbRequest(`${isTv ? 'tv' : 'movie'}/${match[2]}`, isTv ? {} : { append_to_response: 'credits' });
+  return {
+    director: isTv
+      ? (data.created_by ?? []).map((person) => person.name).slice(0, 2).join(', ') || null
+      : (data.credits?.crew ?? []).find((person) => person.job === 'Director')?.name ?? null,
+    genre: data.genres?.[0]?.name ?? null,
+    seasons: isTv ? data.number_of_seasons ?? null : null,
+    overview: data.overview || null
+  };
+}
+
+async function searchItunesMovies(search) {
+  const url = new URL('https://itunes.apple.com/search');
+  url.searchParams.set('term', search);
+  url.searchParams.set('media', 'movie');
+  url.searchParams.set('entity', 'movie');
+  url.searchParams.set('limit', '12');
+  url.searchParams.set('country', 'ES');
+  const result = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  if (!result.ok) throw new Error(`iTunes respondió con estado ${result.status}.`);
+  const data = await result.json();
+  return (data.results ?? []).filter((movie) => movie.trackId && movie.trackName).map((movie) => ({
+    id: `itunes:${movie.trackId}`,
+    mediaType: 'movie',
+    title: movie.trackName,
+    poster: movie.artworkUrl100 ? movie.artworkUrl100.replace(/\/\d+x\d+bb\./, '/600x600bb.') : null,
+    released: movie.releaseDate ? movie.releaseDate.slice(0, 10) : null,
+    director: movie.artistName || null,
+    genre: movie.primaryGenreName || null,
+    overview: movie.longDescription || movie.shortDescription || null,
+    seasons: null,
+    source: 'iTunes'
+  }));
+}
+
+// iTunes no tiene «series» como tal, sino temporadas: se agrupan por serie.
+async function searchItunesShows(search) {
+  const url = new URL('https://itunes.apple.com/search');
+  url.searchParams.set('term', search);
+  url.searchParams.set('media', 'tvShow');
+  url.searchParams.set('entity', 'tvSeason');
+  url.searchParams.set('limit', '50');
+  url.searchParams.set('country', 'ES');
+  const result = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  if (!result.ok) throw new Error(`iTunes respondió con estado ${result.status}.`);
+  const data = await result.json();
+  const shows = new Map();
+  for (const season of data.results ?? []) {
+    if (!season.artistId || !season.artistName) continue;
+    const show = shows.get(season.artistId) ?? {
+      id: `itunes-tv:${season.artistId}`,
+      mediaType: 'tv',
+      title: season.artistName,
+      poster: null,
+      released: null,
+      director: null,
+      genre: season.primaryGenreName || null,
+      overview: null,
+      seasons: 0,
+      source: 'iTunes'
+    };
+    show.seasons += 1;
+    const released = season.releaseDate ? season.releaseDate.slice(0, 10) : null;
+    const isEarliest = Boolean(released) && (!show.released || released < show.released);
+    if (isEarliest) show.released = released;
+    if (season.artworkUrl100 && (isEarliest || !show.poster)) show.poster = season.artworkUrl100.replace(/\/\d+x\d+bb\./, '/600x600bb.');
+    if (isEarliest || !show.overview) show.overview = season.longDescription || show.overview;
+    shows.set(season.artistId, show);
+  }
+  return [...shows.values()].slice(0, 12);
+}
+
+async function searchMovies(search, type = 'movie') {
+  if (process.env.TMDB_API_KEY) {
+    try {
+      const results = await searchTmdb(search, type);
+      if (results.length) return results;
+    } catch (error) {
+      console.error(error);
+    }
+  }
+  return type === 'tv' ? searchItunesShows(search) : searchItunesMovies(search);
+}
+
+function validateMovieChanges(body) {
+  const changes = {};
+  if ('status' in body) {
+    if (!MOVIE_STATUSES.includes(body.status)) return { error: 'El estado de la película no es válido.' };
+    changes.status = body.status;
+  }
+  if ('rating' in body) {
+    const rating = body.rating === null || body.rating === '' ? null : Number(body.rating);
+    if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 10)) return { error: 'La nota debe estar entre 1 y 10.' };
+    changes.rating = rating;
+  }
+  for (const flag of ['favorite', 'rewatched', 'recommended']) {
+    if (flag in body) {
+      if (typeof body[flag] !== 'boolean') return { error: 'Valor no válido.' };
+      changes[flag] = body[flag];
+    }
+  }
+  if ('currentSeason' in body) {
+    const season = body.currentSeason === null || body.currentSeason === '' ? null : Number(body.currentSeason);
+    if (season !== null && (!Number.isInteger(season) || season < 1 || season > 200)) return { error: 'La temporada no es válida.' };
+    changes.current_season = season;
+  }
+  if ('notes' in body) {
+    const notes = String(body.notes ?? '');
+    if (notes.length > 2000) return { error: 'Las notas admiten hasta 2000 caracteres.' };
+    changes.notes = notes;
+  }
+  if (!Object.keys(changes).length) return { error: 'No hay cambios válidos.' };
+  return { value: changes };
+}
+
+function optionalText(value, max) {
+  const text = String(value ?? '').trim();
+  return text ? text.slice(0, max) : null;
+}
+
 async function ensureListsTable() {
   await database().query(`
     CREATE TABLE IF NOT EXISTS user_lists (
@@ -373,6 +740,7 @@ async function ensureListsTable() {
     )
   `);
   await database().query('ALTER TABLE user_lists ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE');
+  await database().query("ALTER TABLE user_lists ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'games'");
 }
 
 async function ensureBingoTable() {
@@ -444,7 +812,9 @@ function validateList(body) {
       }
       const rawgId = item.rawgId ? String(item.rawgId) : null;
       if (rawgId && rawgId.length > 64) return { error: 'La referencia del videojuego no es válida.' };
-      items.push({ title: itemTitle, note, ...(rawgId ? { rawgId } : {}) });
+      const movieId = item.movieId ? String(item.movieId) : null;
+      if (movieId && movieId.length > 64) return { error: 'La referencia de la película no es válida.' };
+      items.push({ title: itemTitle, note, ...(rawgId ? { rawgId } : {}), ...(movieId ? { movieId } : {}) });
     }
     sections.push({ name, icon, items });
   }
@@ -462,6 +832,17 @@ async function handleApiEvent(event) {
 
     if (method === 'GET' && path === '/news') {
       return response(200, { news: await gamingNews() });
+    }
+
+    if (method === 'GET' && path === '/events') {
+      return response(200, { events: await gamingEvents() });
+    }
+
+    if (method === 'GET' && path === '/awards') {
+      const awards = await gameAwards();
+      if (!awards) return response(200, { awards: null });
+      const nextRefresh = new Date(Date.parse(awards.fetchedAt) + awardsTtl()).toISOString();
+      return response(200, { awards: { ...awards, nextRefresh } });
     }
 
     if (method === 'GET' && path === '/spotlight') {
@@ -530,8 +911,9 @@ async function handleApiEvent(event) {
 
     if (method === 'GET' && path === '/public/lists') {
       await ensureListsTable();
+      await ensureMoviesTable();
       const result = await database().query(`
-        SELECT public_list.id::text AS id, public_list.user_id AS "userId", public_list.title, public_list.year, public_list.sections,
+        SELECT public_list.id::text AS id, public_list.user_id AS "userId", public_list.title, public_list.year, public_list.sections, public_list.kind,
           public_list.updated_at AS "updatedAt", public_list.is_public AS "isPublic",
           owner.username, owner.profile_image_url AS "profileImage",
           COALESCE((
@@ -552,6 +934,20 @@ async function handleApiEvent(event) {
       `);
       const lists = await Promise.all(result.rows.map(async (list) => {
         const sectionsSource = Array.isArray(list.sections) ? list.sections : [];
+        if (list.kind === 'movies') {
+          const movieIds = sectionsSource.flatMap((section) => Array.isArray(section.items) ? section.items : []).map((item) => String(item.movieId ?? '')).filter(Boolean);
+          const metadata = movieIds.length
+            ? await database().query('SELECT movie_id AS "movieId", media_type AS "mediaType", poster, rating, favorite, rewatched, recommended, notes FROM movie_entries WHERE user_id = $1 AND movie_id = ANY($2::text[])', [list.userId, movieIds])
+            : { rows: [] };
+          const metadataById = new Map(metadata.rows.map(({ poster, ...entry }) => [String(entry.movieId), entry]));
+          const sections = sectionsSource.map((section) => ({
+            ...section,
+            items: (Array.isArray(section.items) ? section.items : []).map((item) => ({ ...item, gameMeta: item.movieId ? metadataById.get(String(item.movieId)) ?? null : null }))
+          }));
+          const covers = metadata.rows.filter((entry) => entry.poster).map((entry) => ({ movieId: entry.movieId, backgroundImage: entry.poster }));
+          const { userId, ...publicList } = list;
+          return { ...publicList, covers, sections };
+        }
         const rawgIds = sectionsSource.flatMap((section) => Array.isArray(section.items) ? section.items : []).map((item) => String(item.rawgId ?? '')).filter(Boolean);
         const metadata = rawgIds.length
           ? await database().query('SELECT rawg_id AS "rawgId", rating, platinum, replayed, recommended, notes FROM game_entries WHERE user_id = $1 AND rawg_id = ANY($2::text[])', [list.userId, rawgIds])
@@ -635,6 +1031,65 @@ async function handleApiEvent(event) {
       return response(200, { results: await searchGames(query) });
     }
 
+    if (method === 'GET' && path === '/movies/search') {
+      const query = new URL(event.rawUrl).searchParams.get('q')?.trim();
+      if (!query) return response(200, { results: [] });
+      const type = new URL(event.rawUrl).searchParams.get('type') === 'tv' ? 'tv' : 'movie';
+      return response(200, { results: await searchMovies(query.slice(0, 120), type) });
+    }
+
+    if (path === '/movies' && ['GET', 'POST'].includes(method)) {
+      await ensureMoviesTable();
+      if (method === 'GET') {
+        const result = await database().query(`SELECT ${MOVIE_COLUMNS} FROM movie_entries WHERE user_id = $1 ORDER BY created_at DESC`, [user.sub]);
+        return response(200, { movies: result.rows });
+      }
+      const movieId = optionalText(body.id, 64);
+      const title = optionalText(body.title, 200);
+      if (!movieId || !title) return response(400, { error: 'Faltan los datos de la película.' });
+      const poster = optionalText(body.poster, 2048);
+      const released = /^\d{4}-\d{2}-\d{2}$/.test(String(body.released ?? '')) ? body.released : null;
+      const mediaType = mediaTypeFromId(movieId);
+      let details = null;
+      try { details = await tmdbDetails(movieId); } catch (error) { console.error(error); }
+      const bodySeasons = Number(body.seasons);
+      const seasons = details?.seasons ?? (Number.isInteger(bodySeasons) && bodySeasons > 0 && bodySeasons <= 200 ? bodySeasons : null);
+      const result = await database().query(
+        `INSERT INTO movie_entries (user_id, movie_id, media_type, title, poster, released, director, genre, overview, seasons, current_season)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (user_id, movie_id) DO NOTHING
+         RETURNING ${MOVIE_COLUMNS}`,
+        [
+          user.sub, movieId, mediaType, title, poster?.startsWith('https://') ? poster : null, released,
+          details?.director ?? optionalText(body.director, 200), details?.genre ?? optionalText(body.genre, 80),
+          optionalText(details?.overview ?? body.overview, 1200), mediaType === 'tv' ? seasons : null, mediaType === 'tv' ? 1 : null
+        ]
+      );
+      if (!result.rowCount) return response(409, { error: mediaType === 'tv' ? 'Esa serie ya está en tu videoteca.' : 'Esa película ya está en tu videoteca.' });
+      return response(201, { movie: result.rows[0] });
+    }
+
+    const movieMatch = path.match(/^\/movies\/([^/]+)$/);
+    if (movieMatch && ['PATCH', 'DELETE'].includes(method)) {
+      await ensureMoviesTable();
+      const movieId = decodeURIComponent(movieMatch[1]);
+      if (method === 'DELETE') {
+        const result = await database().query('DELETE FROM movie_entries WHERE user_id = $1 AND movie_id = $2', [user.sub, movieId]);
+        return result.rowCount ? response(200, { ok: true }) : response(404, { error: 'No se encontró la película.' });
+      }
+      const parsed = validateMovieChanges(body);
+      if (parsed.error) return response(400, { error: parsed.error });
+      const updates = Object.entries(parsed.value);
+      const values = updates.map(([, value]) => value);
+      const assignments = updates.map(([key], index) => `${key} = $${index + 1}`).join(', ');
+      values.push(user.sub, movieId);
+      const result = await database().query(
+        `UPDATE movie_entries SET ${assignments} WHERE user_id = $${values.length - 1} AND movie_id = $${values.length} RETURNING id`,
+        values
+      );
+      return result.rowCount ? response(200, { ok: true }) : response(404, { error: 'No se encontró la película.' });
+    }
+
     const achievementsMatch = path.match(/^\/games\/([^/]+)\/achievements$/);
     if (method === 'GET' && achievementsMatch) {
       const gameId = decodeURIComponent(achievementsMatch[1]);
@@ -655,7 +1110,7 @@ async function handleApiEvent(event) {
       await ensureListsTable();
       if (method === 'GET') {
         const result = await database().query(
-          'SELECT id::text AS id, title, year, sections, is_public AS "isPublic", updated_at AS "updatedAt" FROM user_lists WHERE user_id = $1 ORDER BY updated_at DESC, id DESC',
+          'SELECT id::text AS id, title, year, sections, kind, is_public AS "isPublic", updated_at AS "updatedAt" FROM user_lists WHERE user_id = $1 ORDER BY updated_at DESC, id DESC',
           [user.sub]
         );
         return response(200, { lists: result.rows });
@@ -664,9 +1119,10 @@ async function handleApiEvent(event) {
       if (parsed.error) return response(400, { error: parsed.error });
       const { title, year, sections } = parsed.value;
       const isPublic = body.isPublic === true;
+      const kind = body.kind === 'movies' ? 'movies' : 'games';
       const result = await database().query(
-        'INSERT INTO user_lists (user_id, title, year, sections, is_public) VALUES ($1, $2, $3, $4, $5) RETURNING id::text AS id, title, year, sections, is_public AS "isPublic", updated_at AS "updatedAt"',
-        [user.sub, title, year, JSON.stringify(sections), isPublic]
+        'INSERT INTO user_lists (user_id, title, year, sections, is_public, kind) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text AS id, title, year, sections, kind, is_public AS "isPublic", updated_at AS "updatedAt"',
+        [user.sub, title, year, JSON.stringify(sections), isPublic, kind]
       );
       return response(201, { list: result.rows[0] });
     }
@@ -717,7 +1173,7 @@ async function handleApiEvent(event) {
       const { title, year, sections } = parsed.value;
       const isPublic = typeof body.isPublic === 'boolean' ? body.isPublic : null;
       const result = await database().query(
-        'UPDATE user_lists SET title = $1, year = $2, sections = $3, is_public = COALESCE($4, is_public), updated_at = NOW() WHERE user_id = $5 AND id = $6 RETURNING id::text AS id, title, year, sections, is_public AS "isPublic", updated_at AS "updatedAt"',
+        'UPDATE user_lists SET title = $1, year = $2, sections = $3, is_public = COALESCE($4, is_public), updated_at = NOW() WHERE user_id = $5 AND id = $6 RETURNING id::text AS id, title, year, sections, kind, is_public AS "isPublic", updated_at AS "updatedAt"',
         [title, year, JSON.stringify(sections), isPublic, user.sub, listMatch[1]]
       );
       return result.rowCount ? response(200, { list: result.rows[0] }) : response(404, { error: 'No se encontró la lista.' });
@@ -764,7 +1220,7 @@ async function handleApiEvent(event) {
     console.error(error);
     if (error.code === '23505') return response(409, { error: error.constraint === 'users_username_lower_idx' ? 'Ese nombre de usuario ya está en uso.' : 'Ya existe una cuenta con ese correo.' });
     if (error.message.startsWith('Falta configurar')) return response(503, { error: error.message });
-    if (/^(RAWG respondió|IGDB respondió|Twitch OAuth respondió|No se pudo buscar en RAWG ni en IGDB)/.test(error.message)) return response(502, { error: error.message });
+    if (/^(RAWG respondió|IGDB respondió|iTunes respondió|TMDB respondió|Twitch OAuth respondió|No se pudo buscar en RAWG ni en IGDB)/.test(error.message)) return response(502, { error: error.message });
     return response(500, { error: 'Ha ocurrido un error interno.' });
   }
 }

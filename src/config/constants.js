@@ -27,10 +27,18 @@ export const FEATURED_ARTWORKS = [
 ];
 
 export const FILTERS = ['Todos', 'Pendiente', 'Jugando', 'Completado', 'Abandonado'];
+export const MOVIE_FILTERS = ['Todas', 'Por ver', 'Viendo', 'Vista', 'Abandonada'];
 
 export const STARTER_SECTIONS = [
   { name: 'Completados', icon: '🏆', items: [] },
   { name: 'Rejugados', icon: '🔁', items: [] },
   { name: 'En proceso / con intención de completarlos', icon: '⏳', items: [] },
   { name: 'Abandonados (de momento)', icon: '💤', items: [] }
+];
+
+export const MOVIE_STARTER_SECTIONS = [
+  { name: 'Favoritas', icon: '⭐', items: [] },
+  { name: 'Vistas', icon: '🎬', items: [] },
+  { name: 'Revistas', icon: '🔁', items: [] },
+  { name: 'Pendientes por ver', icon: '🍿', items: [] }
 ];

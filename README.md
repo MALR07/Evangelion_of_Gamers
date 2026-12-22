@@ -39,6 +39,11 @@ Además, ofrece un espacio social para crear y compartir listas personalizadas p
 * **Logros:** Consulta directa de los logros de la comunidad cuando RAWG dispone de ellos.
 * **Aislamiento de Datos:** Cada usuario gestiona única y exclusivamente su propia biblioteca.
 
+### 🎬 Videoteca de Películas y Series
+* Sección propia en el menú lateral, con búsqueda de **películas o series**, estado (*Por ver, Viendo, Vista, Abandonada*), nota, favorita, revista, recomendación, notas y sinopsis.
+* Las series guardan el número de temporadas y **por qué temporada vas**.
+* Busca en **TMDB** si existe `TMDB_API_KEY` (clave v3 o token v4); al añadir un título completa director o creador, género y temporadas. Sin clave usa la API pública de **iTunes**, que no la necesita (sus datos de series son más limitados).
+
 ### 📋 Listas y Secciones
 * Organiza tus juegos en **listas anuales** divididas en secciones personalizables con orden numérico editable.
 * Visibilidad flexible: mantén tus listas **privadas** o colócalas en modo **público**.
@@ -47,6 +52,11 @@ Además, ofrece un espacio social para crear y compartir listas personalizadas p
 ### 🎲 Bingo The Game Awards
 * Tablero único y compartido para toda la comunidad, con texto e imágenes editables por usuarios con sesión iniciada.
 * Las marcas de cada partida se guardan por separado en el dispositivo de cada jugador.
+
+### 🏆 The Game Awards y 📡 Eventos
+* **Ganadores automáticos:** la sección de The Game Awards lee de Wikipedia los ganadores de la última edición (o los nominados, si la gala aún no ha sido) y añade portadas de RAWG. Se guarda en la base de datos y se revisa una vez al mes (cada 12 horas en noviembre y diciembre).
+* **Eventos y directos:** State of Play, Nintendo Direct, Xbox Showcase, Summer Game Fest, Gamescom, Tokyo Game Show y The Game Awards, con los titulares de los últimos 30 días (Google News) y la temporada habitual de cada uno.
+* **Avisos:** campana con novedades y notificaciones del navegador opcionales mientras la web esté abierta.
 
 ### 📰 Noticias & Cobertura en Vivo
 * **Feeds RSS Automatizados:** Carrusel de noticias recientes y análisis obtenidos desde *Vandal* y *Hobby Consolas*.
@@ -57,6 +67,11 @@ Además, ofrece un espacio social para crear y compartir listas personalizadas p
 * **Barra Lateral Colapsable:** Interfaz limpia adaptada a tu espacio de pantalla.
 * **Carrusel Inmersivo:** Rotación cada 45 segundos de *artworks* de sagas icónicas (*Destiny 1, Persona 5, Silent Hill, God of War, Spider-Man, Alan Wake 2, TLOU, BO3 Zombies, Death Stranding 2, Wolverine, NieR, Helldivers 2, Bloodborne y Cyberpunk*).
 * **Imágenes Fallback:** Respaldo gráfico local asegurado si las APIs de videojuegos presentan interrupciones.
+
+### 🍪 Cookies y Legal
+* Banner de cookies con «Aceptar todo», «Solo necesarias» y «Configurar». La elección se guarda en la cookie `eog_consent` durante 6 meses.
+* El inicio de sesión con Google solo se carga si se aceptan los servicios de terceros.
+* Aviso legal, política de privacidad, política de cookies y términos de uso, accesibles desde el pie de todas las páginas.
 
 ### 🛡️ Panel de Administración
 * Gestión avanzada de usuarios, contraseñas y roles visible únicamente para cuentas con permisos de administrador.
@@ -95,6 +110,8 @@ cd Evangelion_of_Gamers
 # IGDB_CLIENT_ID=tu_twitch_client_id
 # IGDB_CLIENT_SECRET=tu_twitch_client_secret
 # JWT_SECRET=tu_secreto_jwt
+# TMDB_API_KEY=opcional_para_buscar_peliculas_en_TMDB
+# VITE_CONTACT_EMAIL=correo_de_contacto_para_las_paginas_legales (opcional; si no, se enlaza el GitHub)
 # No subas .env a GitHub ni compartas IGDB_CLIENT_SECRET.
 
 # 3. Levantar la base de datos con Docker
